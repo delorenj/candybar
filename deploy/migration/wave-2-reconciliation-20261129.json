@@ -725,6 +725,7 @@
       ],
       "historicalReceipt": {
         "id": "a51b1b36-a331-5ac7-bdc4-08a83fa6e10a",
+        "stderrTail": " 33god-service-triage.\n  ATTENTION infra-pm: refused - Skillex-only profile contains unowned entry devops.\n  ATTENTION james-brennan-pm: refused - Skillex-only profile contains unowned entry agent-execution-environments.\n  ATTENTION milkshake-pm: refused - Skillex-only profile contains unowned entry operations.\n  ATTENTION navi-pm: refused - Skillex-only profile contains unowned entry devops.\n  ATTENTION pile-of-dumb-things-pm: refused - Skillex-only profile contains unowned entry ticket-pickup.",
         "candybarId": "01a1794c-b5e7-7f1c-a240-d08a5493beff",
         "trigger": "scheduled",
         "tickId": "tick:29883952",
@@ -744,6 +745,7 @@
       },
       "currentReceipt": {
         "id": "ddc16cf2-a84a-5861-be15-e2aa9f42ef8c",
+        "stderrTail": "hermes-skillex-resync: ATTENTION - 61 strict desks (3 refused, 58 current), catalog 09c32fc, 1 pass, 29.1s\n  ATTENTION 33god-pm: refused - Required directory is missing: /home/delorenj/code/skillex/all-skills/g33-33god-integration\n  ATTENTION client-portal-pm: refused - Skillex-only profile contains unowned entry .archive.\n  ATTENTION james-brennan-pm: refused - Skillex-only profile contains unowned entry .archive.",
         "candybarId": "01a1794c-b5e7-7f1c-a240-d08a5493beff",
         "trigger": "scheduled",
         "tickId": "tick:29932327",
@@ -1017,6 +1019,17 @@
     },
     {
       "name": "delonet-n8n-workflows-sync",
+      "effectContext": {
+        "observedAt": "2026-11-29T08:46:17Z",
+        "sourcePath": "/home/delorenj/code/delonet-n8n-workflows/sync.sh",
+        "sourceCommit": "6f613f76fb9c0125beb2baf071f8e1cb6c93e363",
+        "sourceSha256": "a161512be860cecb6ba5cfe6ffd7ec35260b63c4b72cdebfbbe5b722630086dc",
+        "source": "#!/usr/bin/env bash\n# Export every n8n workflow and land any change on main: commit and push.\n# Run by systemd/n8n-workflows-sync.timer; safe to run by hand.\nset -euo pipefail\ncd \"$(dirname \"$0\")\"\n\npython3 export.py\ngit add -A workflows INDEX.md\nif git diff --cached --quiet; then\n  exit 0\nfi\nchanged=$(git diff --cached --name-only -- workflows | sed -E 's#^workflows/##; s#\\.json$##' | head -5 | paste -sd ', ')\ncount=$(git diff --cached --name-only -- workflows | wc -l)\ngit commit -q -m \"sync: ${count} workflow file(s) changed\" -m \"${changed}$([ \"$count\" -gt 5 ] && echo ', …')\"\ngit pull -q --rebase origin main\ngit push -q origin main\n",
+        "stagedDiff": {"argv": ["git", "diff", "--cached", "--exit-code", "--", "workflows", "INDEX.md"], "exit": 0, "stdout": ""},
+        "lastCommitAt": "2026-11-18T12:37:40-05:00",
+        "verdict": "bounded-no-change-inference-not-upstream-proof",
+        "limits": "159ms scheduled window has export and finish, no new commit in repository; quiet commit/push source cannot itself establish a captured push or upstream API state. Later empty staged readback is supporting context, not same-instant state."
+      },
       "ledgerId": "systemd:delonet-n8n-workflows-sync.timer",
       "historicalVerification": {
         "invocation_id": "8db145e7-efca-5ff9-8eb4-f1b7d4d8d734",
@@ -1201,6 +1214,8 @@
     "stderr": ""
   },
   "sourceProvenance": {
+    "currentGuardSha256Encoding": "sha256(git-show-text.strip().encode('utf-8'))",
+    "digestLimits": "currentGuardSha256 is normalized whole-source text, not exact blob bytes. wave-2-source-guards.json sha256 covers exact bytes or its explicitly named extraction. Independent review bound both to their source commits.",
     "observedAt": "2026-11-29T08:20:57.182393+00:00",
     "sources": [
       {
@@ -1351,6 +1366,15 @@
       "stdout": "9a37818679d5b8411e8d1b75aa75d30476d0b8da fix(single-gateway): stop projecting per-agent gateway units; never raw-restart the host gateway",
       "stderr": ""
     }
+  },
+  "acceptanceBlockers": {
+    "AC3": "unresolved-stale-hermes-recovery-command",
+    "AC7": "unmet-owner-contract-decision-required"
+  },
+  "revisionEvidence": {
+    "skillexStderrSource": "Exact API receipt stderrTail retained by independent review; IDs unchanged. Original native pre-cutover cause remains documentation, not retrieved native journal.",
+    "review": "wave-2-independent-review-c586e9.md",
+    "checkpoint": "wave-2-checkpoint-20261129.md"
   },
   "limits": [
     "Read-only observation, not new cutover or manual execution.",

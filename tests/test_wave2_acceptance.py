@@ -13,6 +13,7 @@ import itertools
 import json
 import subprocess
 import tomllib
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
@@ -82,6 +83,7 @@ def test_wave2_manifests_history_and_readonly_snapshot_agree():
             assert receipt["exitCode"] == (1 if entry.native_failing else 0)
             assert receipt["memoryPeakBytes"] > 0 and receipt["runtimeMs"] > 0
         assert job["currentReceipt"]["cpuSeconds"] > 0
+        _assert_effect_evidence(job)
         future = [r for r in job["nextRows"] if r["state"] != "past"]
         first = datetime.fromisoformat(future[0]["fireTime"])
         # The retained API rows are checked against the production schedule helper.
@@ -90,6 +92,93 @@ def test_wave2_manifests_history_and_readonly_snapshot_agree():
         assert "ActiveState=inactive" in job["timerShow"]["stdout"]
         assert job["isEnabled"]["stdout"].strip() in {"disabled", "not-found"}
         assert not job["enablingLink"]
+
+
+EFFECT_MARKERS = {
+    "bloodbank-agent-hooks-health": (
+        "hook-health: wrote holocene:tooling:stat:agent-hook-tests (status=critical)",
+        "hook-health: wrote artifact /home/delorenj/code/33GOD/bloodbank/",
+        "hook-telemetry: critical",
+    ),
+    "candystore-project-sync": ("project:sync {'directories': 1997", "1997 directories: 1685 resolved"),
+    "holocene-pad-roster": ('"event":"roster_written"', '"agents":61'),
+    "hermes-single-install-guard": ("hermes-single-install: OK",),
+    "skillex-hermes-resync": (
+        "61 strict desks (3 refused, 58 current)",
+        "refused - Skillex-only profile contains unowned entry .archive.",
+    ),
+    "naipkins-registry-snapshot": ("registry snapshot ok: 57 project(s)",),
+    "delonet-n8n-workflows-sync": ("export: 92 workflows (59 active, 21 archived), 96 files, 0 removed",),
+}
+
+
+def _assert_effect_evidence(job):
+    """Guard retained effect/cause evidence, not live delivery or upstream truth."""
+    name = job["name"]
+    receipt = job["currentReceipt"]
+    window = job.get("journalWindow")
+    assert window, f"missing effect journal: {name}"
+    start = datetime.fromisoformat(receipt["startedAt"])
+    end = datetime.fromisoformat(receipt["finishedAt"])
+    assert datetime.fromisoformat(window["since"]) == start, "receipt window start"
+    assert datetime.fromisoformat(window["until"]) == end + timedelta(seconds=1), "receipt window end"
+    lines = window["selectedLines"]
+    assert 0 < len(lines) <= window["lineCount"], "missing effect lines"
+    for line in lines:
+        instant = datetime.fromisoformat(line.split()[0])
+        assert start <= instant <= end + timedelta(seconds=1), "effect outside receipt window"
+    text = "\n".join(lines)
+    for marker in EFFECT_MARKERS[name]:
+        assert marker in text, f"missing effect marker: {name}: {marker}"
+    if name == "skillex-hermes-resync":
+        expected = "unit skillex-hermes-resync.service failed: Result=exit-code, exit status 1"
+        for key in ("historicalReceipt", "currentReceipt"):
+            fact = job[key]
+            assert fact["errorMessage"] == expected, "unrelated Skillex failure"
+            assert "refused - Skillex-only profile contains unowned entry" in fact["stderrTail"], (
+                "missing desk-refusal cause"
+            )
+        assert "61 strict desks (3 refused, 58 current)" in receipt["stderrTail"], "no-change outcome"
+    if name == "delonet-n8n-workflows-sync":
+        context = job["effectContext"]
+        source = context["source"]
+        assert hashlib.sha256(source.encode()).hexdigest() == context["sourceSha256"]
+        assert "if git diff --cached --quiet; then\n  exit 0\nfi" in source
+        assert "git commit -q" in source and "git push -q origin main" in source
+        assert context["stagedDiff"]["exit"] == 0 and context["stagedDiff"]["stdout"] == ""
+        assert datetime.fromisoformat(context["lastCommitAt"]) < start
+        assert context["verdict"] == "bounded-no-change-inference-not-upstream-proof"
+
+
+@pytest.mark.parametrize("name", WAVE)
+def test_wave2_retained_effect_and_cause_are_receipt_joined(name):
+    _assert_effect_evidence(next(j for j in SNAPSHOT["jobs"] if j["name"] == name))
+
+
+@pytest.mark.parametrize("name", WAVE)
+@pytest.mark.parametrize("mutation", ["missing-window", "missing-effect", "wrong-time"])
+def test_wave2_effect_evidence_rejects_missing_or_unjoined_effects(name, mutation):
+    job = deepcopy(next(j for j in SNAPSHOT["jobs"] if j["name"] == name))
+    if mutation == "missing-window":
+        job.pop("journalWindow")
+    elif mutation == "missing-effect":
+        job["journalWindow"]["selectedLines"] = [
+            line for line in job["journalWindow"]["selectedLines"] if " systemd[" in line
+        ]
+    else:
+        job["journalWindow"]["since"] = "2000-01-01T00:00:00+00:00"
+    with pytest.raises(AssertionError, match="missing effect|receipt window"):
+        _assert_effect_evidence(job)
+
+
+@pytest.mark.parametrize("key", ["historicalReceipt", "currentReceipt"])
+@pytest.mark.parametrize("mutation", ["unrelated-error", "unrelated-stderr"])
+def test_wave2_skillex_cause_cannot_be_replaced_by_another_exit1(key, mutation):
+    job = deepcopy(next(j for j in SNAPSHOT["jobs"] if j["name"] == "skillex-hermes-resync"))
+    field = "errorMessage" if mutation == "unrelated-error" else "stderrTail"
+    job[key][field] = "unrelated missing executable"
+    with pytest.raises(AssertionError, match="unrelated Skillex|missing desk-refusal"):
+        _assert_effect_evidence(job)
 
 
 def test_wave2_deviations_and_later_skillex_recovery():
@@ -188,13 +277,22 @@ def _installer_commands(root, name, source):
     return [json.loads(line) for line in calls.read_text().splitlines()]
 
 
+TIMER_ACTIVATION_VERBS = {
+    "start", "restart", "try-restart", "reload-or-restart", "reload-or-try-restart",
+    "force-reload", "condrestart", "isolate", "try-reload-or-restart",
+    "enable", "reenable", "preset", "preset-all", "link", "revert", "add-wants", "add-requires",
+}
+
+
 def _assert_no_timer_activation(commands, name):
     for command in commands:
         if "enable" in command or "reenable" in command:
             assert name == "skillex" and command == [
                 "--user", "enable", "--now", "skillex-hermes-resync.path"
             ], f"timer resurrection: {command}"
-        assert not ("start" in command and any(arg.endswith(".timer") for arg in command)), command
+        if any(arg.endswith(".timer") for arg in command):
+            assert not TIMER_ACTIVATION_VERBS.intersection(command), f"timer resurrection: {command}"
+        assert "preset-all" not in command, f"timer resurrection: {command}"
     if name == "skillex":
         assert commands.count(["--user", "enable", "--now", "skillex-hermes-resync.path"]) == 2
         assert ["--user", "disable", "--now", "skillex-hermes-resync.timer"] in commands
@@ -216,6 +314,50 @@ def test_wave2_installer_probe_rejects_injected_resurrection(tmp_path, name):
     commands = _installer_commands(tmp_path, name, source)
     with pytest.raises(AssertionError, match="timer resurrection"):
         _assert_no_timer_activation(commands, name)
+
+
+@pytest.mark.parametrize("name", ["bloodbank", "skillex"])
+@pytest.mark.parametrize("verb", sorted(TIMER_ACTIVATION_VERBS))
+def test_wave2_installer_probe_rejects_restart_family_and_reenable_verbs(tmp_path, name, verb):
+    source = GUARDS[name]["content"]
+    unit = "bloodbank-agent-hooks-health.timer" if name == "bloodbank" else "skillex-hermes-resync.timer"
+    if name == "skillex":
+        anchor = 'ctl enable --now "${ENABLED[@]}"'
+        assert source.count(anchor) == 1
+        source = source.replace(anchor, anchor + f"\n  ctl {verb} {unit}")
+    else:
+        source += f"\nsystemctl --user {verb} {unit}\n"
+    commands = _installer_commands(tmp_path, name, source)
+    assert ["--user", verb, unit] in commands, "mutation never reached recorder"
+    with pytest.raises(AssertionError, match="timer resurrection"):
+        _assert_no_timer_activation(commands, name)
+
+
+def test_wave2_deleted_hermes_timer_is_an_unresolved_recovery_gap():
+    entry = entries()["hermes-single-install-guard"]
+    job = next(j for j in SNAPSHOT["jobs"] if j["name"] == entry.name)
+    assert job["recoverySourceExists"] is False
+    assert entry.rollback == [
+        "systemctl --user enable --now /home/delorenj/.config/systemd/user/hermes-single-install-guard.timer"
+    ]
+    pinned = GUARDS["hermes-rollback-proposal"]
+    assert pinned["commit"] == "fb2d8fd78e6b3e958254cd4bf3e1a574436bf022"
+    assert hashlib.sha256(pinned["content"].encode()).hexdigest() == pinned["sha256"]
+    assert "OnUnitActiveSec=15min" in pinned["content"]
+    assert "never enable this timer" in pinned["content"]
+    # A valid historical blob is a proposal, not a repaired ledger or live fallback.
+    assert SNAPSHOT["acceptanceBlockers"]["AC3"] == "unresolved-stale-hermes-recovery-command"
+    assert SNAPSHOT["acceptanceBlockers"]["AC7"] == "unmet-owner-contract-decision-required"
+
+
+def test_wave2_digest_normalization_is_explicit():
+    provenance = SNAPSHOT["sourceProvenance"]
+    assert provenance["currentGuardSha256Encoding"] == "sha256(git-show-text.strip().encode('utf-8'))"
+    blob = GUARDS["bloodbank"]["content"]
+    bloodbank = next(s for s in provenance["sources"] if s["repo"] == "delorenj/bloodbank")
+    assert hashlib.sha256(blob.strip().encode()).hexdigest() == bloodbank["currentGuardSha256"]
+    assert hashlib.sha256(blob.encode()).hexdigest() == GUARDS["bloodbank"]["sha256"]
+    assert bloodbank["currentGuardSha256"] != GUARDS["bloodbank"]["sha256"]
 
 
 def test_wave2_template_and_flume_follow_later_timer_deletion():

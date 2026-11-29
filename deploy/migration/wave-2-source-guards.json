@@ -55,6 +55,14 @@
     "sha256": "b9b8c4b05fd96d231789ae0f1553243a92c7c3e016e3a67ebfea8192765e799c",
     "content": "ln -sf ~/code/delonet-n8n-workflows/systemd/delonet-n8n-workflows-sync.{service,timer} ~/.config/systemd/user/\nsystemctl --user daemon-reload\njournalctl --user -u delonet-n8n-workflows-sync -n 20   # last runs\n"
   },
+  "hermes-rollback-proposal": {
+    "repo": "delorenj/hermes-agent-template",
+    "commit": "fb2d8fd78e6b3e958254cd4bf3e1a574436bf022",
+    "path": "scripts/systemd/hermes-single-install-guard.timer",
+    "extraction": "Complete historical bytes; proposed recovery source only, not installed or authorized for activation",
+    "sha256": "87e859be95ee3e9f8cb1f471f952669426060526e698af5b6a3f3fe1469bf6a9",
+    "content": "# RETIRED 2026-10-26: scheduling moved to candybar (33GOD/candybar deploy/migration/ledger.yaml,\n# id systemd:hermes-single-install-guard.timer). Kept for rollback only — never enable this timer.\n[Unit]\nDescription=Hermes drift guard, every 15 minutes\n\n[Timer]\nOnBootSec=2min\n# OnActiveSec re-arms the timer after a reboot: with Persistent=true, an elapsed OnBootSec plus\n# OnUnitActiveSec and no prior run leaves NextElapse=infinity (timer 'active (elapsed)' forever).\nOnActiveSec=2min\nOnUnitActiveSec=15min\nAccuracySec=1min\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n"
+  },
   "skillex-rollback": {
     "repo": "delorenj/skillex",
     "commit": "b3bd947f692a4e20cf0623d68f35abcfd5f1646a",
