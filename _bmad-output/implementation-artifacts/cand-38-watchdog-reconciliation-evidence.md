@@ -1,203 +1,249 @@
-# CAND-38 — Story 7.6 watchdog acceptance reconciliation evidence
+# CAND-38 — Story 7.6 watchdog reconciliation and repair evidence
 
-Date: 2026-11-29 (America/New_York). Worker: candybar-pm coding subagent.
-Branch: `cand-38-watchdog-reconcile-20261129`, base `main` a2e8588.
-Ticket: CAND-38 "Story 7.6: Off-candybar self-watchdog (AD-22)".
-Mode: reconcile existing delivery, read-only live observation, no disruptive
-drill re-run, no runtime mutation. All commands run against the live host are
-read-only (`systemctl status/cat/list-timers`, `curl GET`, `journalctl`,
-`stat`, `sync.sh check`).
+Date: 2026-11-29 (America/New_York). Branch:
+`cand-38-watchdog-reconcile-20261129`, base **a2e85880d28148f7e2b562144df69c123ccd4863**.
+Ticket: CAND-38, project `1487cbf0-6cfb-4a51-ae35-fa451fe42bf7`, workspace `33god`.
+No ticket mutations, production drill, install, registration, service control,
+real alert send, other-repo edits or scheduling-policy changes were performed.
+All failure injection used private tools/state under profile scratch.
 
-## AC1 — Reconcile existing delivery
+## Review correction / source provenance (AC1)
 
-Committed delivery (all present on `main` a2e8588):
+The first evidence-only candidate **c2444bb was rejected** by independent
+review `sa-0-b24c2fcf`. Its claims that no code changes were needed and that
+the original 12 tests covered all the required failure/transition cases were
+incorrect. The existing timer/canary/probe are retained, not rebuilt, but
+this revision repairs demonstrated watchdog and safeguard defects:
 
-| artifact | commit | state |
-|---|---|---|
-| `deploy/watchdog/candybar-watchdog.sh`, `.service`, `.timer`, `install.sh`, `README.md` | ef68bc2 (feat), a319ad4 (review fixes) | unchanged since review |
-| `deploy/smoke/watchdog-canary/candybar.toml` | ef68bc2 | matches spec: `* * * * *`, exec `["/bin/sh","-c","true"]`, `noise = true` |
-| `scripts/check-watchdog-not-a-candybar.sh` + ci.yml step | ef68bc2 | wired in `.github/workflows/ci.yml` ("Watchdog-is-not-a-candybar gate (AD-22)") |
-| `tests/test_watchdog.py` (12 tests) | a319ad4 | all pass (see AC8) |
-| `deploy/README.md` watchdog section (line 246) | present | documents install + AD-22 |
-| delorenj/infra `infra-doctor/config/probes.yaml` probe | infra repo 4ad8869, ancestor of `origin/main` | deployed, `sync.sh check` clean |
-
-Spec `_bmad-output/implementation-artifacts/spec-7-6-off-candybar-self-watchdog.md`
-(status `done`, review triage log with two patched defects) matches the
-committed files and the live readbacks below. **No implementation gap found;
-no code change required.** Historical drill results (2026-10-26, spec record)
-are distinguished from current observations (2026-11-29) throughout; the
-historical record is not re-used as current proof.
-
-## AC2 — Watchdog independent and page-only (current readback)
-
-- `systemctl --user list-timers candybar-watchdog.timer` (2026-11-29 01:58 EST):
-  NEXT `Sun 2026-11-29 02:00:00 EST`, LAST `01:58:00`, active; `is-enabled` →
-  `enabled`, `is-active` → `active`.
-- `systemctl --user cat candybar-watchdog.timer` shows `OnCalendar=*:0/2`,
-  `Persistent=true`; the unit files are **symlinks** into this repo checkout
-  (`~/.config/systemd/user/candybar-watchdog.{timer,service}` →
-  `deploy/watchdog/...`), so the checked-in script is what runs.
-- Service is `Type=oneshot` running `deploy/watchdog/candybar-watchdog.sh`.
-- Registry readback `GET https://candybar.delo.sh/candybars | jq
-  '.[] | select(.name=="candybar-watchdog")'` → **0 rows**. (Names matching
-  `watchdog`: only `watchdog-canary` and `crank-watchdog`; crank-watchdog
-  migration is CAND-50 scope, untouched.)
-- Page-only: the script contains no `restart`/`start`/`reset-failed` call —
-  its only side effects are the ntfy page, state files and the ok-stamp.
-- AD-22 exception preserved exactly: doctor lists
-  `systemd:user:candybar-watchdog.timer` under **approved** with reason
-  "AD-22 independent Candybar clock watchdog" (see AC8). Linux-only boundary
-  documented in `deploy/watchdog/README.md` ("macOS: no watchdog"); no
-  Candybar/Hermes/macOS clock created for this watchdog.
-
-## AC3 — Three checks and freshness behavior
-
-Script `deploy/watchdog/candybar-watchdog.sh` implements exactly:
-
-1. `GET $BASE_URL/healthz` (default `https://candybar.delo.sh`) must be HTTP
-   200; curl `-f` failure or connection refusal maps to code `000` → FAIL.
-2. Canary freshness: resolve canary id from `/candybars`, read
-   `/candybars/{id}/invocations?limit=1`, measure **age from `startedAt`**;
-   age > 180 s (`MAX_CANARY_AGE_S`) → FAIL even when `finishedAt`/`result`
-   are null (wedged run); unparseable/missing `startedAt` → epoch 0 → FAIL;
-   terminal `result` not `success` → FAIL; fresh still-running row
-   (`result` null, fresh `startedAt`) → pass (pending permitted).
-3. `systemctl --user is-active --quiet candybar-executor.service` → FAIL if
-   not active.
-
-Isolated coverage (`tests/test_watchdog.py`, stub curl/jq/systemctl/ntfy on
-PATH, tmp state dir): all-green silent+stamp; recovery page; healthz 503
-pages once across 3 ticks; stale canary (600 s); failed result; never-ran;
-not-registered; API 5xx/malformed → FAIL; executor inactive; fresh running
-row OK; **wedged run ages out** (startedAt 600 s, finishedAt null → page).
-12/12 pass (AC8).
-
-**Wording reconciliation (frozen intent vs accepted implementation):** the
-frozen spec intent says canary "finished within 3 minutes". The review-triage
-log records a high-severity defect in that first cut (a hard-killed executor
-leaves the newest row `result`/`finishedAt` null forever, so reading the
-newest *terminal* row's `finishedAt` reads past the wedge and delays the
-page arbitrarily) and the accepted fix: freshness is counted from the newest
-row's `startedAt`. The implementation and this verification keep that
-reviewed behavior; the frozen intent text is preserved, not rewritten, and
-this note is the documented reconciliation. Separately, a real scheduled
-terminal `success` within 180 s is required by AC4 and observed live.
-
-## AC4 — Canary scheduled end-to-end effect (current readback)
-
-- Manifest `deploy/smoke/watchdog-canary/candybar.toml`: name
-  `watchdog-canary`, `schedule = "* * * * *"`, runner exec
-  `argv = ["/bin/sh", "-c", "true"]`, `timeout_s = 30`, `noise = true`.
-- API readback (`candybar show watchdog-canary`,
-  `CANDYBAR_API_URL=https://candybar.delo.sh`, 2026-11-29 01:58 EST):
-  schedule `* * * * *` (UTC), state `enabled`, noise `yes`,
-  runner `{"argv": ["/bin/sh", "-c", "true"], "kind": "exec", "timeout_s": 30}`,
-  **48362 invoked, 48362 succeeded, 0 failed** since 2026-10-26.
-- Latest invocations at read time: `2026-11-29T06:58:00Z` trigger
-  `scheduled`, result `success`, finished 22 ms after start (39 s before the
-  read — ≤ 180 s), preceded by identical scheduled successes every minute.
-  This is a real scheduled terminal success, proving
-  heartbeat → dispatcher → bus → host executor → registry/API end to end.
-  Existing registration reconciled; no re-register or test trigger needed.
-
-## AC5 — Transition paging and stamp behavior (isolated)
-
-From `tests/test_watchdog.py` against the real script with captured
-ntfy sender (`$PAGES` log) and isolated state dir:
-
-- Each failure condition (healthz, stale/wedged/failed/missing canary,
-  inactive executor, API 5xx) produces exactly **one** DOWN notification
-  naming the failing checks across repeated failing runs (3-tick suppression
-  asserted); recovery produces exactly **one** RECOVERED notification.
-- Healthy unchanged runs stay silent (`page_log() == ""`).
-- Only all-green runs touch `~/.local/state/candybar-watchdog/ok`; failure
-  paths never touch the stamp (asserted `not rig.stamped()`), so a previous
-  stamp's mtime is left unchanged by failures.
-- Atomic state writes retained: `state`/`failing` written tmp-file + rename
-  with an EXIT trap removing the tmp file (review defect fix, a319ad4).
-- Wedged-run regression retained: `test_wedged_run_ages_out`.
-- Page-send failure contract: `page()` logs
-  `candybar-watchdog: page send failed (...)` to stderr and the exit code
-  stays 0 — a local state transition never claims guaranteed delivery.
-
-## AC6 — Watchdog's backstop: infra-doctor `candybar-watchdog-alive`
-
-- Committed: delorenj/infra commit **4ad8869** "infra-doctor:
-  candybar-watchdog-alive file_age probe (candybar story 7.6, AD-22)",
-  verified ancestor of `origin/main` after `git fetch`.
-- Probe config (`infra-doctor/config/probes.yaml`): `type: file_age`,
-  `path: /home/delorenj/.local/state/candybar-watchdog/ok`,
-  `max_age_seconds: 600`, **no `remediate_*` keys** (other probes carry
-  them; this one deliberately does not — page-only like the watchdog).
-- Deployed: `infra-doctor/sync.sh check` (read-only) reports `ok` for
-  `/home/delorenj/.config/infra-doctor/probes.yaml` and every other synced
-  file — deployed config matches the repo.
-- Isolated fresh/stale proof with the **real** infra-doctor code
-  (`INFRA_DOCTOR_CONFIG`/`CACHE_DIR`/`NTFY_ALERT`/`LAST_RUN` env overrides,
-  private scratch dir, captured ntfy stub):
-  fresh stamp → `OK candybar-watchdog-alive last success 0s ago, max 10m`;
-  stamp aged 20 min → `FAIL ... stale: last success 20m ago, max 10m` plus
-  one captured OK→FAIL page. No live state touched; no real page sent.
-- Threshold vs cadence: the **600 s** value is the probe's maximum acceptable
-  stamp age, independent of when infra-doctor next evaluates (its own timer;
-  infra-doctor scheduling is a canonical doctor exclusion and out of scope
-  here — no migration).
-- Live stamp freshness: `stat` mtime 1795935720 vs `date` 1795935799
-  (79 s old) — the watchdog is currently stamping every 2 minutes.
-
-## AC7 — Outage and recovery drill (historical record + current health)
-
-Retained historical proof (spec, 2026-10-26):
-
-- Task record: "Live: install + enable the timer, run the simulated-outage
-  test (stop `candybar-executor.service`, wait ≤2 min, confirm exactly one
-  page and no stamp; restart, confirm recovery page + stamp), then restore
-  and confirm green state" — checked complete in the reviewed spec.
-- Implementation Notes: cold-start DOWN page observed live at 16:50 and
-  RECOVERED at 16:52 on 2026-10-26 (state file starts "ok"; intended).
-- Spec status `done` with review triage log (8576544 per ticket comment).
-
-Current read-only health (2026-11-29): `journalctl --user -u
-candybar-watchdog.service` shows clean 2-minute start/finish pairs through
-01:58 EST with zero page-send-failure lines; stamp 79 s fresh; canary green;
-`healthz` 200. Journal retention begins 2026-11-20, so the 2026-10-26 drill
-is not journal-corroborable today; successful ntfy sends were never logged
-by design (only send failures are). **Missing observation, stated honestly:**
-no retained artifact shows the drill pages arriving at the ntfy subscriber;
-the drill outcome rests on the spec record, and re-running a disruptive
-drill was neither required nor authorized by the ticket. Any future
-end-to-end arrival proof needs a separately authorized safe drill.
-
-## AC8 — Safeguards and checks run
-
-All on branch `cand-38-watchdog-reconcile-20261129` (= main a2e8588, no code
-changes were needed) unless noted:
-
-| check | result |
+| Finding | Reproduction and candidate repair |
 |---|---|
-| `uv run pytest -q tests/test_watchdog.py` | **12 passed** (1.23 s) |
-| full suite `uv run pytest -q` | 2194 passed, 81 skipped, **10 failed** — all 10 reproduce identically on untouched main a2e8588 (`test_cand50_repairs.py` ×6, `test_context_sync.py` ×3, `test_scheduling_policy.py` ×1); pre-existing baseline failures in CAND-50/policy paths, none in watchdog/owned paths |
-| `uv run ruff check .` | 103 errors — byte-identical count on main and worktree (pre-existing baseline; none in watchdog paths) |
-| `bash scripts/check-deploy-hygiene.sh` | OK (4 surfaces scanned) |
-| `bash scripts/check-watchdog-not-a-candybar.sh` | OK |
-| gate CI wiring | `.github/workflows/ci.yml` step "Watchdog-is-not-a-candybar gate (AD-22)" present, rg-install guard retained |
-| gate negative fixture (isolated git dir in profile scratch) | bad `candybar.toml` manifest name → exit 1; bad registration JSON → exit 1; clean dir → exit 0 |
-| infra-doctor `sync.sh check` (infra repo, read-only) | all `ok`, no drift |
-| `uv run candybar doctor --repo . --live --json` (main checkout) | **exit 2 (unknown / incomplete audit)** — retained as-is: violations `systemd:system:update-notifier-download.timer`, `systemd:system:update-notifier-motd.timer` (CAND-55 scope, not touched); unknown `hermes:earshot-pm:b0a35860840f: external execution has no enabled Candybar owner` (CAND-50 scope, not touched); `systemd:user:candybar-watchdog.timer` listed under **approved** "AD-22 independent Candybar clock watchdog". `not_audited`: remote hosts, other users' crontabs, n8n. No clock disabled, no exception weakened. |
+| F1 high: valid response + `BROKEN` stamped green | Reproduced the reviewer's unchanged adversarial test before edits (failed), then after repair (passed). Curl exit status is checked before parsing. `jq -s -e` consumes exactly one complete document and validates definition/invocation shapes before any fields are trusted. Both endpoints fail closed on trailing junk, multiple documents, wrong types, unavailable/partial responses, and missing/invalid start times. Fresh pending and startedAt wedged-run semantics remain. |
+| F2 high: gate missed legal manifests | Reproduced the reviewer's hidden singleton test before edits (failed), after repair (passed). Gate now imports the **actual** `candybar.project.load_file` loader; scans hidden/unignored legacy, aggregate, singleton and implicit-file-name definitions plus JSON registration names. Legal single quotes/table-key quoting and JSON escapes are parsed, not approximated by regex. Missing scanner or parse/loader errors are non-green. |
+| F3: unsupported coverage claims | Original API failure knob broke definitions first, never reaching invocations; only healthz repeated failures, executor recovery, and fresh-no-stamp failure were asserted. Updated harness uses independent endpoint exits and request traces. Committed parameterized regressions now seed a prior stamp, repeat every failure three times, check unchanged mtime, recover twice, and assert one DOWN/one RECOVERED. Sender-failure and atomic-write sensitivity regressions added. |
+| F4: live paging claim | Corrected spec pointer and this evidence: live healthy observations do **not** prove pages arrived. Historical drill assertions, source inspection, isolated committed tests and scratch probes are labeled separately below. |
 
-Checks not run: disruptive live drill (not authorized, AC7); CI run of the
-gate on this branch (gate verified locally including negative fixtures; the
-branch changes docs only).
+Existing delivery source handles:
+- **ef68bc2**: watchdog units/script/installer, canary and AD-22 gate.
+- **a319ad4**: reviewed startedAt/wedged-run fix and atomic state writes;
+  historical Story 7.6 spec/review assertions (not retained subscriber receipts).
+- **e57e661**: Linux-only/Mac-no-watchdog documentation.
+- infra **4ad8869**: owning `infra-doctor/config/probes.yaml` file_age probe;
+  read-only `git fetch`/ancestry verified it is on `origin/main` in the first pass.
+- Candidate source changes: `deploy/watchdog/candybar-watchdog.sh`, gate shell
+  wrapper plus Python loader consumer, watchdog tests, inert fixture files,
+  CI fixture step, operational README and evidence/spec notes. No prohibited
+  scheduling-policy file or other repo was changed.
 
-## Restoration / rollback
+## AC2 — Independent, page-only Linux watchdog
 
-Nothing was installed, registered, restarted or modified at runtime. The
-only new repo content is this evidence document and a verification-note
-pointer in the spec. To restore a pre-reconciliation tree, drop this branch;
-the live system is untouched.
+Read-only observations **2026-11-29 01:58 EST**, from the original main
+checkout (candidate source has not been deployed):
+- `systemctl --user is-enabled candybar-watchdog.timer` → `enabled`;
+  `is-active` → `active`; `list-timers` LAST 01:58, NEXT 02:00.
+- `systemctl --user cat candybar-watchdog.timer`: `OnCalendar=*:0/2`,
+  `Persistent=true`. `~/.config/systemd/user/candybar-watchdog.{timer,service}`
+  are symlinks into the **main checkout** `deploy/watchdog/`. The candidate
+  worktree is separate, so edits here do not change the live script.
+- Checked-in oneshot `Type=oneshot`,
+  `ExecStart=%h/code/33GOD/candybar/deploy/watchdog/candybar-watchdog.sh`.
+- `GET https://candybar.delo.sh/candybars` filtered for exact name
+  `candybar-watchdog` → **0 rows**. `watchdog-canary` and the unrelated
+  `crank-watchdog` row existed; neither was recreated/changed.
+- Source inspection: the watchdog calls `is-active`, not restart/remediation;
+  writes only its private state/stamp and invokes the notification sender.
+- The exact existing AD-22 exception and Linux-only boundary remain intact.
+  No new clock or exception. Current doctor approves this watchdog identity,
+  while retaining unrelated violations and unknowns (AC8).
 
-## Handback state
+## AC3 — Three checks, fail-closed responses and startedAt semantics
 
-Candidate committed on `cand-38-watchdog-reconcile-20261129` and pushed to
-origin. Independent spec and quality review of this exact candidate is
-required before acceptance/landing; no ticket mutation performed.
+Candidate checks remain healthz HTTP 200, newest canary invocation and active
+`candybar-executor.service`. Health failure skips redundant canary reads;
+executor status is still checked independently.
+
+The candidate validates complete response bodies and expected shapes before
+consuming fields: definitions must be one array of objects with name/id;
+invocations must be one object containing an array of invocation objects
+with string start time and an explicit null-or-string result. Failed curl
+status discards even usable partial bytes. Empty/malformed/wrong-type data
+cannot advance the stamp. Dates that are missing, unparseable or future fail;
+start age >180s fails. Result `success` or a genuinely null (pending) result
+may pass only while fresh; strings `"none"`/`"null"` are not pending.
+
+**Frozen wording reconciliation:** frozen intent says “finished within 3
+minutes.” The a319ad4 review accepted newest-row **startedAt** age instead:
+a wedged pending row must age out even if finishedAt never appears. Frozen
+intent remains untouched; source/README explain the accepted behavior.
+Fresh pending may pass the watchdog, but only a real scheduled terminal
+success proves AC4. This revision does not revert the accepted guard.
+
+Committed tests:
+- `tests/test_watchdog.py`: original 12 tests retained, corrected endpoint
+  failure seam; real jq/date, private curl/systemctl/ntfy/state.
+- `tests/test_watchdog_regressions.py`: **33 failure cases**, each with
+  all-green setup, pre-existing stamp aged to a fixed nanosecond mtime,
+  three failing runs then two healthy runs. Includes HTTP error and curl
+  timeout exit 28 with no network; endpoint-specific HTTP/timeout exits even
+  after valid partial body; malformed JSON, trailing junk, multiple documents,
+  empty/wrong-type/wrong-row bodies on **both** endpoints; absent canary/rows;
+  timestamp/result errors; stale/wedged rows; inactive executor. Invocation
+  endpoint request counts prove these cases actually reached that endpoint.
+- Same file: sender-failure log contract and positive atomic replacement test
+  plus two direct-write negative mutations (AC5).
+
+These are isolated consumer tests, not live network-failure or delivery proof.
+
+## AC4 — Real scheduled canary effect (bounded live observation)
+
+Committed `deploy/smoke/watchdog-canary/candybar.toml` still specifies
+`watchdog-canary`, `* * * * *`, exec `["/bin/sh", "-c", "true"]`, timeout 30,
+`noise = true`. No trigger/register was needed.
+
+Readbacks at **2026-11-29 06:58 UTC**:
+- Canary id **01a1791e-76b9-7883-b301-dbc3cfae6588**.
+- `CANDYBAR_API_URL=https://candybar.delo.sh uv run candybar show watchdog-canary`:
+  enabled, UTC every minute, noise yes, matching exec argv/timeout;
+  48362 invoked/48362 succeeded. List/detail endpoints omit runner;
+  CLI show reads the definition as well, and supplied the runner readback.
+- Invocation **24f2ae31-1b80-5e17-8ffa-9167905a8c86**:
+  trigger `scheduled`, result `success`,
+  started **2026-11-29T06:58:00.076758+00:00**,
+  finished **2026-11-29T06:58:00.098990+00:00**. It was 18–39 seconds old
+  during these reads (well within 180s); the preceding minute also succeeded.
+
+This is bounded real heartbeat → dispatcher → bus → executor → registry/API
+terminal-effect proof at that time, not merely a registration or pending row,
+and not a deployment receipt for the revised candidate.
+
+## AC5 — Isolated transition, stamp and atomic-state regressions
+
+`test_failure_suppression_stamp_and_recovery` asserts for **every** one of the
+33 injected failures: normal exit 0; one DOWN attempt naming healthz/canary/
+executor across three failing runs; seeded stamp mtime unchanged; state fail;
+one RECOVERED across two healthy runs; stamp advances; failing file removed.
+The existing healthy and fresh-pending tests assert silence.
+
+`test_sender_failure_logs_attempt_not_delivery`: captured sender exits 1;
+script logs `page send failed (candybar DOWN)`, exits 0 and records fail.
+Persistent failure does not retry the send. Recovery attempts/logs likewise.
+Captured calls count **attempts**, never subscriber delivery. This preserves
+the accepted send-failure contract rather than introducing retry behavior.
+
+`test_atomic_replace_preserves_complete_records`: hardlinks retain the prior
+complete `state` and `failing` records after production tmp+rename replacements;
+new paths contain updated records, tmp files are gone. Two committed
+sensitivity tests mutate **only a private script copy**, separately replacing
+state and failing tmp+rename with direct writes, then invoke the unchanged
+positive assertions. Both must exit 1 with the intended AssertionError
+(`old_state` / `old_failing` content changed). This proves test sensitivity
+that the original 12-test suite lacked; no production file is mutated.
+
+## AC6 — Infra-doctor backstop (read-only delivery and private probe)
+
+Owning repo is `/home/delorenj/code/infra`, not changed by this work.
+- infra commit **4ad8869**, `infra-doctor/config/probes.yaml`:
+  id `candybar-watchdog-alive`, type `file_age`, path
+  `/home/delorenj/.local/state/candybar-watchdog/ok`, max_age_seconds **600**,
+  **no remediation keys**. Ancestor of read-back origin/main.
+- `infra-doctor/sync.sh check` read-only first-pass output: every pair `ok`,
+  including `~/.config/infra-doctor/probes.yaml`; deployed probe matches source.
+- First-pass private probe used the actual infra-doctor dispatcher with
+  `INFRA_DOCTOR_CONFIG`, `_CACHE_DIR`, `_NTFY_ALERT`, `_LAST_RUN` overridden
+  to scratch, captured sender: fresh stamp → `OK ... last success 0s ago,
+  max 10m`; 20-minute-old stamp → `FAIL ... stale: last success 20m ago,
+  max 10m`, one captured OK→FAIL attempt. This was a **scratch probe**, not
+  a committed cross-repo test nor a live page.
+- Scratch handle:
+  `/home/delorenj/.hermes/profiles/candybar-pm/cache/scratch/cand38-infradoctor-sim`.
+  Reviewer independently repeated the real probe via `review_probes.py` below.
+- The 600s age threshold is **not** a promise of evaluation at exactly 600s;
+  detection occurs on the next infra-doctor evaluation. Its clock migration
+  is out of scope; no unrelated timer was disabled/changed.
+
+## AC7 — Historical assertion, current health, explicitly missing receipts
+
+Historical source: a319ad4 Story 7.6 spec, Execution checklist and
+Implementation/Review Notes (ticket also references review record 8576544):
+- Checklist asserts completed executor-stop drill: one DOWN, suppression,
+  stamp not advanced, recovery and restored green.
+- Implementation note separately asserts cold-start DOWN at 16:50 and
+  RECOVERED at 16:52 on 2026-10-26. Cold-start observations are **not** an
+  independently joined controlled-outage receipt.
+
+First-pass read-only health on **2026-11-29**: `/healthz` 200, active timer,
+terminal successful scheduled canary (AC4), ok-stamp mtime 1795935720 vs
+read time 1795935799 (79s fresh). Watchdog journal shows clean two-minute
+start/finish pairs through 01:58 EST with no page-send-failure lines in the
+retained window. This establishes healthy state, **not page arrival**.
+
+**Missing historical proof:** journal retention starts 2026-11-20. There is
+no retained subscriber-side DOWN/RECOVERED receipt, exact controlled-outage
+invocation join, repeated-failure page-count receipt or before/after stamp
+mtime record from the 2026-10-26 drill. Successful sends were never logged
+by the script. The old checklist is an assertion, not a substitute for those
+receipts. Isolated regressions prove transitions/stamp behavior only.
+
+AC7 explicitly permits this honest missing-proof reconciliation. A new drill
+is **not a required hold** for this candidate: it was not authorized or run.
+If an operator later wants new end-to-end delivery proof, prerequisite is a
+separately authorized bounded drill with planned restoration and independent
+subscriber capture, plus pre/post stamp and invocation receipts; never stop
+the production scheduler merely to refresh ticket evidence.
+
+## AC8 — Updated candidate verification
+
+Final source/test candidate checks (2026-11-29; full suite after the final
+fixture additions, docs-only evidence edits afterward):
+
+| Check | Actual result |
+|---|---|
+| Focused: `uv run pytest -q -p no:cacheprovider tests/test_watchdog.py tests/test_watchdog_regressions.py tests/test_watchdog_gate.py` plus reviewer's unchanged `test_adversarial.py` | **64 passed**, 10.48s: 62 committed tests + 2 independent scratch repro tests |
+| Full: `heavy uv run pytest -q -p no:cacheprovider` | exit **1**, **2244 passed, 81 skipped, 10 failed**, 99.95s; failure identities identical to exact base |
+| Exact baseline failure selection, main a2e85880d28148f7e2b562144df69c123ccd4863 before/after | **57 passed, 10 failed**, 2.95s (`test_cand50_repairs.py` ×6, `test_context_sync.py` ×3, `test_scheduling_policy.py` ×1); same failures as candidate, outside owned paths |
+| `uv run ruff check` on all owned Python files | exit **0**, All checks passed |
+| Full `uv run ruff check . --output-format json` | exit **1**, **103 diagnostics**; compared normalized file/code/line/message identities to exact-base output: all equal (not just counts) |
+| `bash -n` watchdog script + gate wrapper | exit **0** |
+| `bash scripts/check-deploy-hygiene.sh` | exit **0**, OK (4 surfaces scanned) |
+| `bash scripts/check-watchdog-not-a-candybar.sh` | exit **0**, OK |
+| `tests/test_watchdog_gate.py` committed fixtures | forbidden legacy double/single quote, hidden explicit/implicit singleton, root implicit singleton, aggregate project/singleton, escaped registration JSON → exit **1**; canary/unrelated names/docs/explicit allowed override → **0**; broken parse/missing rg → **2** |
+| CI dependency alignment | `uv sync --frozen` installs the real loader into `.venv` before the shell gate; rg guard retained. CI step now also runs gate fixtures; test pins order/command. No install performed by this worker. |
+| `git diff --check` | exit **0** |
+| Actual `uv run candybar doctor --repo . --live --json` from **main exact checkout**, a2e8588 before/after | exit **2**, status **unknown**, repo pass; same machine findings below |
+
+Doctor findings retained, not fixed/silenced:
+- violations: `systemd:system:update-notifier-download.timer`,
+  `systemd:system:update-notifier-motd.timer` (CAND-55 scope).
+- unknown: `hermes:earshot-pm:b0a35860840f: external execution has no enabled Candybar owner`.
+- AD-22 watchdog remains an approved exact identity.
+- not audited: remote hosts, other users' private crontabs, n8n.
+
+Retrievable scratch receipts (profile scratch is temporary; durable results
+and failure identities are transcribed above):
+`/home/delorenj/.hermes/profiles/candybar-pm/cache/scratch/`
+- `cand38-revision-final-pytest.log` (full updated candidate)
+- `cand38-revision-baseline-pytest.log` (exact-base failing selections)
+- `cand38-revision-ruff.json`, `cand38-revision-baseline-ruff.json`
+- `cand38-revision-doctor.json` (actual main-checkout host audit)
+- `cand38-independent-c2444bb/{review_probes.py,test_adversarial.py,atomic_sensitivity.py}`:
+  independent review reproduction sources and logs. The unchanged two-test
+  adversarial selection failed before repair and passed after repair;
+  sensitivity coverage is now committed, not just a scratch claim.
+
+Not run: production failure drill/real notification sends (prohibited), CI
+execution for this branch (push workflow targets main; PR not created),
+new live candidate deployment (await exact-candidate independent review).
+
+## Restoration and handback
+
+No runtime restoration is needed: production main-checkout script/units,
+registry, credentials, infra and clocks were untouched. Private failure
+fixtures never call real senders/network/systemd controls. Review this
+isolated branch before landing; **landing updates the main-checkout script
+used by the next watchdog fire without a service restart**. Do not install
+or restart units merely to deliver the source fix. Any later rollback must
+revert owned source through the ordinary reviewed lane, not discard shared
+work or disable the watchdog.
+
+Candidate is checkpointed on the same authorized origin branch. Parent owns
+independent spec/quality re-review of the exact returned SHA and subsequent
+landing authorization. No ticket state/label/comment was changed.

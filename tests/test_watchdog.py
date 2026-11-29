@@ -1,9 +1,9 @@
 """Tests for deploy/watchdog/candybar-watchdog.sh (Story 7.6, AD-22).
 
-The script is bash; these tests drive it with stub `curl`, `jq`, `systemctl`
-and `ntfy-alert` on PATH so every I/O-matrix row is pinned without touching
-the live API, systemd or ntfy. Each test runs the real script with
-CANDYBAR_WATCHDOG_* env pointing at a tmp state dir.
+The script is bash; these tests drive it with private curl, systemctl and
+ntfy-alert stubs. jq and date are real. Each test runs the real script with
+CANDYBAR_WATCHDOG_* env pointing at a tmp state dir; no live API or sender
+is used. Additional acceptance cases live in test_watchdog_regressions.py.
 """
 
 from __future__ import annotations
@@ -49,14 +49,17 @@ class Rig:
         #   healthz_code    — HTTP code for */healthz (default 200)
         #   candybars.json  — body for */candybars (default: one canary row)
         #   invocations.json — body for */invocations* (default: fresh success)
-        #   api_fail        — if present, /candybars + invocations exit 22
+        # Endpoint-specific exit codes model curl HTTP/timeout failures, including
+        # a valid partial body followed by a nonzero transport exit.
         self._mk(
             "curl",
             """#!/usr/bin/env bash
 set -uo pipefail
 url="${@: -1}"
+printf '%s\\n' "$url" >> "$KNOBS/requests"
 case "$url" in
   */healthz)
+    [[ ! -f "$KNOBS/healthz_rc" ]] || exit "$(cat "$KNOBS/healthz_rc")"
     code="$(cat "$KNOBS/healthz_code" 2>/dev/null || echo 200)"
     if [[ "$code" != "200" ]]; then
       # mimic -f: fail on 4xx/5xx; still print the code like -w would on error path
@@ -66,12 +69,12 @@ case "$url" in
     printf '%s' "$code"
     ;;
   */candybars)
-    [[ -f "$KNOBS/api_fail" ]] && exit 22
     cat "$KNOBS/candybars.json"
+    exit "$(cat "$KNOBS/candybars_rc" 2>/dev/null || echo 0)"
     ;;
   */invocations*)
-    [[ -f "$KNOBS/api_fail" ]] && exit 22
     cat "$KNOBS/invocations.json"
+    exit "$(cat "$KNOBS/invocations_rc" 2>/dev/null || echo 0)"
     ;;
   *)
     echo "stub-curl: unexpected url $url" >&2
@@ -98,7 +101,7 @@ exit 3
             "ntfy-alert",
             """#!/usr/bin/env bash
 echo "$*" >> "$PAGES"
-exit 0
+[[ ! -f "$KNOBS/sender_fail" ]]
 """,
         )
 
@@ -116,7 +119,8 @@ exit 0
         (self.knobs / "unit_active").write_text("active" if active else "inactive")
 
     def set_api_fail(self) -> None:
-        (self.knobs / "api_fail").write_text("")
+        # Endpoint-specific: definition lookup succeeds before this failure.
+        (self.knobs / "invocations_rc").write_text("22")
 
     # --- run ------------------------------------------------------------------
     def run(self) -> subprocess.CompletedProcess[str]:
@@ -126,6 +130,10 @@ exit 0
                 "PATH": f"{self.bin}:{os.environ['PATH']}",
                 "KNOBS": str(self.knobs),
                 "PAGES": str(self.pages),
+                "CANDYBAR_WATCHDOG_URL": "https://fixture.invalid",
+                "CANDYBAR_WATCHDOG_CANARY": "watchdog-canary",
+                "CANDYBAR_WATCHDOG_UNIT": "candybar-executor.service",
+                "CANDYBAR_WATCHDOG_MAX_CANARY_AGE_S": "180",
                 "CANDYBAR_WATCHDOG_STATE_DIR": str(self.state),
                 "CANDYBAR_WATCHDOG_CURL": str(self.bin / "curl"),
                 "CANDYBAR_WATCHDOG_JQ": "jq",

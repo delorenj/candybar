@@ -78,9 +78,16 @@ The frozen intent's "finished within 3 minutes" canary wording is reconciled
 there with the accepted reviewed behavior (freshness counted from the newest
 row's `startedAt`, wedged rows older than 180 s fail): the frozen text is
 preserved, and the reconciliation note documents the accepted implementation
-rather than rewriting intent. Live readbacks on 2026-11-29 confirmed the
-timer, canary, paging behavior, infra-doctor backstop and current healthy
-state without re-running a disruptive drill.
+rather than rewriting intent. The first reconciliation candidate c2444bb
+was rejected: malformed JSON could stamp green, the text-only gate missed
+loader-supported layouts, and its coverage claims exceeded the 12 tests.
+The revised isolated candidate fixes those defects and adds committed
+regressions. Live readbacks on 2026-11-29 establish healthy timer/canary/
+stamp state and the deployed infra-doctor probe, not paging delivery.
+Transition paging is checked only with isolated captured senders. Historical
+2026-10-26 drill assertions remain historical; no retained subscriber receipt
+exists and no disruptive drill was repeated. See the evidence for exact
+checks, baseline failures and the AC7 missing-proof fallback.
 
 **Commands:**
 - `uv run pytest -q` -- expected: existing suite green plus the watchdog script tests

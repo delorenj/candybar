@@ -8,8 +8,8 @@
 #   1. https://candybar.delo.sh/healthz answers 200 (heartbeat/dispatcher/api
 #      container through the whole edge path).
 #   2. The every-minute canary candybar (default name: watchdog-canary) has a
-#      terminal invocation within the last 3 minutes, counted by START time
-#      (startedAt): a run wedged mid-execution is as dead as one never fired.
+#      latest invocation within the last 3 minutes by START time (startedAt),
+#      with success or pending result: a wedged run still ages out.
 #   3. candybar-executor.service is active (the host executor, AD-17).
 #
 # Paging: exactly one ntfy page on the OK->FAIL transition and one on
@@ -63,27 +63,53 @@ fi
 # Only meaningful when the API answered; an unreachable API already fails
 # check 1 and a canary read would double-report the same root cause.
 if [[ "$code" == "200" ]]; then
-  canary_json="$("$CURL" -fsS -m 10 "$BASE_URL/candybars" 2>/dev/null || echo '')"
-  canary_id="$(printf '%s' "$canary_json" | "$JQ" -r --arg n "$CANARY_NAME" '.[] | select(.name == $n) | .id' 2>/dev/null | head -n1)"
-  if [[ -z "$canary_id" ]]; then
+  # Slurp exactly one complete JSON document before consuming any fields.
+  # jq can emit a valid prefix and THEN fail on trailing junk; never use that
+  # partial output (or a partial curl response after a transport failure).
+  if ! canary_json="$("$CURL" -fsS -m 10 "$BASE_URL/candybars" 2>/dev/null)"; then
+    failures+=("canary (definitions unavailable)")
+  elif ! canary_id="$(printf '%s' "$canary_json" | "$JQ" -esr --arg n "$CANARY_NAME" '
+    if length != 1 then error("expected one document") else .[0] end
+    | if type != "array" then error("expected array") else . end
+    | if all(.[]; type == "object" and
+        (.name | type == "string" and length > 0) and
+        (.id | type == "string" and test("^[A-Za-z0-9-]+$")))
+      then . else error("invalid definition row") end
+    | map(select(.name == $n))
+    | if length == 0 then "" elif length == 1 then .[0].id
+      else error("ambiguous canary") end
+    ' 2>/dev/null)"; then
+    failures+=("canary (malformed definitions response)")
+  elif [[ -z "$canary_id" ]]; then
     failures+=("canary ($CANARY_NAME not registered)")
+  elif ! inv_json="$("$CURL" -fsS -m 10 "$BASE_URL/candybars/$canary_id/invocations?limit=1" 2>/dev/null)"; then
+    failures+=("canary (invocations unavailable)")
+  elif ! inv_fields="$(printf '%s' "$inv_json" | "$JQ" -esr '
+    if length != 1 then error("expected one document") else .[0] end
+    | if type == "object" and (.invocations | type == "array")
+      then .invocations else error("expected invocations array") end
+    | if all(.[]; type == "object" and
+        (.startedAt | type == "string" and length > 0) and has("result") and
+        (.result == null or (.result | type == "string")) and
+        (.finishedAt == null or (.finishedAt | type == "string")))
+      then . else error("invalid invocation row") end
+    | if length == 0 then "" else .[0]
+      | [.startedAt, (if .result == null then "pending"
+          elif .result == "success" then "success" else "failed: \(.result)" end)] | @tsv end
+    ' 2>/dev/null)"; then
+    failures+=("canary (malformed invocations response)")
+  elif [[ -z "$inv_fields" ]]; then
+    failures+=("canary (no invocation)")
   else
-    inv_json="$("$CURL" -fsS -m 10 "$BASE_URL/candybars/$canary_id/invocations?limit=1" 2>/dev/null || echo '')"
-    # Freshness is counted from startedAt: a claimed-but-wedged run (result
-    # null, finishedAt null) ages out exactly like a fire that never ran.
-    started="$(printf '%s' "$inv_json" | "$JQ" -r '.invocations[0].startedAt // empty' 2>/dev/null)"
-    result="$(printf '%s' "$inv_json" | "$JQ" -r '.invocations[0].result // "none"' 2>/dev/null)"
-    if [[ -z "$started" ]]; then
-      failures+=("canary (no invocation)")
-    else
-      started_epoch="$(date -d "$started" +%s 2>/dev/null || echo 0)"
-      age=$(( $(now) - started_epoch ))
-      if [[ "$started_epoch" == "0" || "$age" -gt "$MAX_CANARY_AGE_S" ]]; then
-        failures+=("canary (last invocation started ${age}s ago, limit ${MAX_CANARY_AGE_S}s)")
-      elif [[ "$result" != "success" && "$result" != "null" && "$result" != "none" ]]; then
-        # result null = the newest fire is still running: fresh, no verdict yet.
-        failures+=("canary (last invocation result: $result)")
-      fi
+    IFS=$'\t' read -r started result <<< "$inv_fields"
+    # startedAt, not finishedAt: a fresh pending row is allowed, but a
+    # claimed-and-wedged row ages out even if it never gets a terminal time.
+    started_epoch="$(date -d "$started" +%s 2>/dev/null || echo 0)"
+    age=$(( $(now) - started_epoch ))
+    if [[ "$started_epoch" == "0" || "$age" -lt 0 || "$age" -gt "$MAX_CANARY_AGE_S" ]]; then
+      failures+=("canary (last invocation started ${age}s ago, limit ${MAX_CANARY_AGE_S}s)")
+    elif [[ "$result" != "success" && "$result" != "pending" ]]; then
+      failures+=("canary (last invocation result: $result)")
     fi
   fi
 fi
