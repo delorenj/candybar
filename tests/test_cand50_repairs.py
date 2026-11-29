@@ -15,7 +15,9 @@ from candybar.migration import ops
 from candybar.migration.client import ApiError
 from candybar.migration.ledger import Ledger, load_ledger, locked, save_ledger
 from candybar.migration.native import ShellResult
+from candybar.registry import load_manifest
 from candybar.scheduling_drift import transition
+from candybar.scheduling_policy import audit, load_policy
 
 ROOT = Path(__file__).parents[1]
 POLICY = ROOT / "deploy/scheduling-policy.json"
@@ -257,6 +259,10 @@ def inventory(enabled=False):
 def canonical(tmp_path, monkeypatch):
     ledger = load_ledger(policy.CANONICAL_LEDGER)
     entry = copy.deepcopy(ledger.entry(LEDGER_ID))
+    # The checked-in migration may later be decommissioned. Model a rollback
+    # explicitly; never make fixture acceptance depend on current host history.
+    entry.status = "rolled-back"
+    entry.disable_pending = False
     path = tmp_path / "ledger.yaml"
     save_ledger(path, Ledger(jobs=[entry]))
     monkeypatch.setattr(policy, "CANONICAL_LEDGER", path)
@@ -274,6 +280,7 @@ def test_conditional_rollback_requires_real_disabled_exact_owner(canonical):
 @pytest.mark.parametrize("change,expected", [
     (lambda e: setattr(e, "disable_pending", True), "unknown"),
     (lambda e: setattr(e, "status", "verified"), "fail"),
+    (lambda e: setattr(e, "status", "decommissioned"), "fail"),
     (lambda e: setattr(e, "candybar_id", "wrong-uuid"), "unknown"),
     (lambda e: setattr(e.native, "unit", "newapi-allowances-copy.timer"), "unknown"),
 ])
@@ -350,19 +357,28 @@ def test_live_registry_is_refreshed_under_canonical_lock(canonical, monkeypatch)
     assert policy.audit(inventory(), policy.load_policy(POLICY), base="http://fixture")["status"] == "unknown"
 
 
-def test_real_doctor_cli_duplicate_fails_missing_owner_unknown(tmp_path):
+def test_real_doctor_cli_duplicate_fails_missing_owner_unknown(tmp_path, canonical):
     fixture = tmp_path / "inventory.json"
     env = {**os.environ, "HOME": str(tmp_path), "TMPDIR": str(tmp_path)}
+    # Set the module constant only inside this isolated child. Production still
+    # has no env, policy or inventory override for its canonical ledger.
+    ledger, _ = canonical
+    command = [sys.executable, "-c",
+               ("import sys; from pathlib import Path; "
+                "from candybar import scheduling_policy as policy; "
+                "from candybar.cli.main import app; "
+                "policy.CANONICAL_LEDGER=Path(sys.argv.pop(1)); app()"),
+               str(ledger), "doctor", "--inventory", str(fixture), "--policy", str(POLICY), "--json"]
     for data, code in [(inventory(enabled=True), 1), (inventory(), 0)]:
         fixture.write_text(json.dumps(data))
-        result = subprocess.run([str(ROOT / ".venv/bin/candybar"), "doctor", "--inventory", str(fixture), "--policy", str(POLICY), "--json"], capture_output=True, text=True, env=env, check=False)
+        result = subprocess.run(command, capture_output=True, text=True, env=env, check=False)
         assert result.returncode == code, result.stdout + result.stderr
         report = json.loads(result.stdout)
         assert report["checks"]["machine"]["status"] == ("fail" if code else "pass")
     data = inventory()
     data["sources"]["registry"]["rows"] = []
     fixture.write_text(json.dumps(data))
-    result = subprocess.run([str(ROOT / ".venv/bin/candybar"), "doctor", "--inventory", str(fixture), "--policy", str(POLICY), "--json"], capture_output=True, text=True, env=env, check=False)
+    result = subprocess.run(command, capture_output=True, text=True, env=env, check=False)
     assert result.returncode == 2 and json.loads(result.stdout)["status"] == "unknown"
 
 
@@ -461,3 +477,33 @@ def test_api_only_rollback_outage_is_not_a_single_clock_guarantee(tmp_path):
     data = inventory()
     data["sources"]["hermes"]["rows"] = [{"id": entry.id, "profile": "33god-pm", "job_id": job["id"], "enabled": True, "recurring": True, "scheduler": "internal"}]
     assert policy.audit(data, policy.load_policy(POLICY))["status"] == "fail"
+
+
+def test_current_crank_watchdog_manifest_and_ledger_reconciliation():
+    manifest = load_manifest(ROOT / "deploy/migration/manifests/crank-watchdog/candybar.toml")
+    assert manifest.runner is not None
+    argv = manifest.runner["argv"]
+    assert "--local-only" in argv
+    assert "--profile" not in argv
+    assert "--target" not in argv
+    assert "/home/delorenj/.agents/tools/jev-clairic/hermes/crank-watchdog.sh" in argv
+    entry = load_ledger(policy.CANONICAL_LEDGER).entry("hermes:33god-pm:061c4dbedc1c")
+    assert entry.candybar["runner"]["argv"] == argv
+    assert "--profile" not in entry.candybar["runner"]["argv"]
+    assert "--target" not in entry.candybar["runner"]["argv"]
+    events = "\n".join(item.detail or "" for item in entry.history)
+    assert "6ed4840b-857a-57b3-b2a4-ab8f5d3f4f37" in events
+    assert "tick:29932065" in events
+    assert "token" in events.lower()
+
+
+def test_unknown_external_job_stays_unknown_when_only_paused_candybar_row_exists():
+    sources = {key: {"status": "ok", "rows": []} for key in ("registry", "hermes", "systemd-user", "systemd-system", "crontab")}
+    data = {"sources": sources, "version": 1}
+    sources["hermes"]["rows"] = [{"id": "hermes:earshot-pm:b0a35860840f", "profile": "earshot-pm", "job_id": "b0a35860840f", "enabled": True, "recurring": True, "scheduler": "external"}]
+    sources["registry"]["rows"] = [{"id": "01a1ec4a-b700-7289-9bfe-74eb9ae67d6c", "enabled": False, "runner": {"kind": "hermes", "job_id": "b0a35860840f", "profile": "earshot-pm"}}]
+    assert audit(data, load_policy(POLICY))["status"] == "unknown"
+    sources["registry"]["rows"][0]["enabled"] = True
+    assert audit(data, load_policy(POLICY))["status"] == "pass"
+    sources["registry"]["rows"] = []
+    assert audit(data, load_policy(POLICY))["status"] == "unknown"
