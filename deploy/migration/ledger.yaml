@@ -654,13 +654,13 @@ jobs:
   - systemctl --user disable --now intelliforia-client-health-monday.timer
   rollback:
   - systemctl --user enable --now /home/delorenj/.config/systemd/user/intelliforia-client-health-monday.timer
-  status: cutover
+  status: verified
   candybar_id: 01a17938-5cb9-7594-a7a6-f6a3e96e3a4b
   cutover_at: '2026-10-26T17:18:19.828062Z'
   verification:
-    invocation_id: null
-    result: null
-    at: null
+    invocation_id: a401a6d8-d4bd-5bde-8417-d542480fabef
+    result: success
+    at: '2026-11-02T13:30:00.567481Z'
   disable_pending: false
   history:
   - at: '2026-10-26T17:17:26.046671Z'
@@ -671,6 +671,10 @@ jobs:
     action: cutover
     outcome: ok
     detail: candybar 01a17938-5cb9-7594-a7a6-f6a3e96e3a4b enabled; first fire 2026-11-02T13:30:00Z
+  - at: '2026-11-29T09:42:32.670141Z'
+    action: verify
+    outcome: ok
+    detail: invocation a401a6d8-d4bd-5bde-8417-d542480fabef (scheduled) success exit=0 runtime=344ms memory=34213888B cpu=0.8479
 - id: systemd:intelliforia-staging-track-main.timer
   wave: '7.12'
   candybar:

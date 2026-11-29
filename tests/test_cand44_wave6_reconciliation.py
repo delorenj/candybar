@@ -9,19 +9,25 @@ Three layers, all isolated:
   ``systemctl``/``journalctl`` (reused from ``test_systemd_runner``) to prove
   pull-prod's ``SuccessExitStatus=75`` maps to a Candybar success and a
   non-listed exit maps to failure. Nothing live is started.
-* Installer-guard and unit-chain pins execute the real IntelliForia install
-  scripts with a stub ``systemctl`` on PATH, a private HOME and a private
-  XDG_CONFIG_HOME; they skip when the IntelliForia checkout is absent. No live
-  unit, timer, notification or reinstall is touched.
+    The private source checks are optional in public CI, but **required** for
+    host acceptance: CAND44_REQUIRE_PRIVATE=1 CAND44_SOURCE=/path/to/intelliforia
+    uv run pytest -q tests/test_cand44_wave6_reconciliation.py. Missing source,
+    missing provenance objects, changed consumed files or unpushed revision fail.
+    No private source is committed; copies execute only with denied boundaries.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+import runpy
+import shlex
+import socket
 import stat
 import subprocess
 import textwrap
+import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -40,7 +46,58 @@ from test_systemd_runner import LOADED, RAN_OK, Stub
 ROOT = Path(__file__).resolve().parents[1]
 NY = "America/New_York"
 SOURCE_COMMIT = "9ff09c5d1237ebed21522078ec12368068aa2958"
-INTELLIFORIA = Path("~/code/intelliforia").expanduser()
+INTELLIFORIA = Path(os.environ.get("CAND44_SOURCE", "~/code/intelliforia")).expanduser()
+PRIVATE_REV = "7819ae59a41a873f4a4d0f09d8f977be49d1fc1a"
+REQUIRE_PRIVATE = os.environ.get("CAND44_REQUIRE_PRIVATE") == "1"
+PRIVATE_FILES = (
+    "infra/pull-prod/install.sh", "infra/pull-prod/intelliforia-repo-sync",
+    "infra/pull-prod/systemd/intelliforia-pull-prod.service",
+    "infra/pull-prod/systemd/intelliforia-pull-prod.timer",
+    "infra/client-health/install.sh",
+    "infra/client-health/systemd/intelliforia-client-health.service",
+    "infra/client-health/systemd/intelliforia-client-health.timer",
+    "infra/client-health/systemd/intelliforia-client-health-monday.service",
+    "infra/client-health/systemd/intelliforia-client-health-monday.timer",
+    "infra/staging/systemd/intelliforia-staging-track-main.service",
+    "infra/staging/systemd/intelliforia-staging-track-main.timer",
+    "infra/staging/track-main.sh", "infra/staging/lib.sh", "infra/staging/README.md",
+    "scripts/client_health.py", "mise.toml",
+)
+
+
+@pytest.fixture()
+def private_provenance():
+    """Optional public CI; required host mode fails absent or untrusted input.
+
+    Every consumed byte must match a named pushed git revision. Private code
+    stays private; installers and behavioral consumers execute copies only.
+    """
+    if not INTELLIFORIA.is_dir():
+        if REQUIRE_PRIVATE:
+            pytest.fail("required CAND44_SOURCE missing")
+        pytest.skip("optional private-source acceptance; enable CAND44_REQUIRE_PRIVATE=1 on host")
+    for rel in PRIVATE_FILES:
+        obj = subprocess.run(
+            ["git", "-C", str(INTELLIFORIA), "show", f"{PRIVATE_REV}:{rel}"],
+            capture_output=True, check=False, timeout=10,
+        )
+        assert obj.returncode == 0, f"required provenance object missing: {rel}"
+        assert (INTELLIFORIA / rel).read_bytes() == obj.stdout, f"uncommitted/wrong source: {rel}"
+    pushed = subprocess.run(
+        ["git", "-C", str(INTELLIFORIA), "merge-base", "--is-ancestor", PRIVATE_REV, "origin/main"],
+        capture_output=True, check=False, timeout=10,
+    )
+    assert pushed.returncode == 0, "private source revision not in origin/main"
+
+
+@pytest.fixture()
+def private_source(tmp_path, private_provenance):
+    root = tmp_path / "source"
+    for rel in PRIVATE_FILES:
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes((INTELLIFORIA / rel).read_bytes())
+    return root
 
 WAVE6 = {
     "intelliforia-pull-prod": (
@@ -93,19 +150,10 @@ def test_wave6_ledger_contract(name: str, contract: tuple[str, str, str]) -> Non
     assert any(event.action == "cutover" and event.outcome == "ok" for event in entry.history)
 
 
-def test_wave6_verified_receipts_and_monday_gap() -> None:
-    """Three entries carry scheduled-success receipts; Monday's receipt is the
-    reconciliation gap CAND-44 resolves from API history in the spec evidence
-    (invocation a401a6d8-d4bd-5bde-8417-d542480fabef, scheduled 2026-11-02
-    13:30Z success, plus 11-09/11-16/11-23). Until the ledger verify update is
-    applied by the ledger owner, the entry must truthfully stay at ``cutover``
-    with a null receipt — never a fabricated pass."""
+def test_wave6_verified_receipts() -> None:
+    """Ledger verification proves terminal execution, not notification delivery."""
     ledger = _ledger()
-    for inventory_id, _, _ in (
-        WAVE6["intelliforia-pull-prod"],
-        WAVE6["intelliforia-client-health"],
-        WAVE6["intelliforia-staging-track-main"],
-    ):
+    for inventory_id, _, _ in WAVE6.values():
         entry = ledger.entry(inventory_id)
         assert entry.status == "verified"
         assert entry.verification.result == "success"
@@ -115,12 +163,7 @@ def test_wave6_verified_receipts_and_monday_gap() -> None:
             for event in entry.history
         )
     monday = ledger.entry(WAVE6["intelliforia-client-health-monday"][0])
-    if monday.status == "cutover":
-        assert monday.verification.invocation_id is None
-        assert monday.verification.result is None
-    else:
-        assert monday.status == "verified"
-        assert monday.verification.result == "success"
+    assert str(monday.verification.invocation_id) == "a401a6d8-d4bd-5bde-8417-d542480fabef"
 
 
 def test_wave6_deviations_preserve_native_semantics() -> None:
@@ -224,10 +267,7 @@ def test_pull_prod_a_non_listed_exit_is_a_failure(stub: Stub) -> None:
 # AC4/AC5: installer guards and unit-chain pins against the IntelliForia
 # source checkout (read-only there; executed only in a private sandbox).
 
-needs_intelliforia = pytest.mark.skipif(
-    not (INTELLIFORIA / "infra" / "pull-prod" / "install.sh").exists(),
-    reason="IntelliForia checkout not present on this host",
-)
+needs_intelliforia = pytest.mark.usefixtures("private_provenance")
 
 SYSTEMCTL_STUB = textwrap.dedent(
     """\
@@ -235,7 +275,7 @@ SYSTEMCTL_STUB = textwrap.dedent(
     echo "$*" >> "$STUB_CALLS"
     if [[ "$*" == *daemon-reload* ]]; then exit 0; fi
     if [[ "$*" == *is-enabled* ]]; then exit "${STUB_TIMER_ENABLED:-1}"; fi
-    exit 0
+    exit 97
     """
 )
 
@@ -281,10 +321,10 @@ def _no_enable_call(calls: Path) -> None:
 
 
 @needs_intelliforia
-def test_pull_prod_installer_never_enables_the_timer(tmp_path: Path) -> None:
+def test_pull_prod_installer_never_enables_the_timer(tmp_path: Path, private_source: Path) -> None:
     env, calls = _sandbox(tmp_path)
     proc = subprocess.run(
-        ["bash", str(INTELLIFORIA / "infra" / "pull-prod" / "install.sh")],
+        ["bash", str(private_source / "infra" / "pull-prod" / "install.sh")],
         check=False,
         env=env,
         capture_output=True,
@@ -299,10 +339,10 @@ def test_pull_prod_installer_never_enables_the_timer(tmp_path: Path) -> None:
 
 
 @needs_intelliforia
-def test_pull_prod_installer_refuses_to_leave_an_enabled_timer(tmp_path: Path) -> None:
+def test_pull_prod_installer_refuses_to_leave_an_enabled_timer(tmp_path: Path, private_source: Path) -> None:
     env, calls = _sandbox(tmp_path, timer_enabled="0")  # pretend the timer is enabled
     proc = subprocess.run(
-        ["bash", str(INTELLIFORIA / "infra" / "pull-prod" / "install.sh")],
+        ["bash", str(private_source / "infra" / "pull-prod" / "install.sh")],
         check=False,
         env=env,
         capture_output=True,
@@ -314,7 +354,7 @@ def test_pull_prod_installer_refuses_to_leave_an_enabled_timer(tmp_path: Path) -
 
 
 @needs_intelliforia
-def test_client_health_installer_never_enables_and_preserves_cait_choice(tmp_path: Path) -> None:
+def test_client_health_installer_never_enables_and_preserves_cait_choice(tmp_path: Path, private_source: Path) -> None:
     env, calls = _sandbox(tmp_path)
     dest = _dest(env)
     dest.mkdir(parents=True)
@@ -324,7 +364,7 @@ def test_client_health_installer_never_enables_and_preserves_cait_choice(tmp_pat
         "[Service]\nEnvironment=CLIENT_HEALTH_NOTIFY_CAIT=1\n"
     )
     proc = subprocess.run(
-        ["bash", str(INTELLIFORIA / "infra" / "client-health" / "install.sh")],
+        ["bash", str(private_source / "infra" / "client-health" / "install.sh")],
         check=False,
         env=env,
         capture_output=True,
@@ -342,10 +382,10 @@ def test_client_health_installer_never_enables_and_preserves_cait_choice(tmp_pat
 
 
 @needs_intelliforia
-def test_client_health_installer_refuses_to_leave_an_enabled_timer(tmp_path: Path) -> None:
+def test_client_health_installer_refuses_to_leave_an_enabled_timer(tmp_path: Path, private_source: Path) -> None:
     env, calls = _sandbox(tmp_path, timer_enabled="0")
     proc = subprocess.run(
-        ["bash", str(INTELLIFORIA / "infra" / "client-health" / "install.sh")],
+        ["bash", str(private_source / "infra" / "client-health" / "install.sh")],
         check=False,
         env=env,
         capture_output=True,
@@ -409,9 +449,9 @@ def test_staging_timer_and_docs_mark_the_timer_retired() -> None:
     ],
 )
 def test_service_chain_directives_are_unchanged(rel: str, required: list[str]) -> None:
-    text = (INTELLIFORIA / rel).read_text()
+    text = _active_directives((INTELLIFORIA / rel).read_text())
     for needle in required:
-        assert needle in text, f"{rel} lost {needle!r}"
+        assert needle in text, f"{rel} lost active {needle!r}"
 
 
 @needs_intelliforia
@@ -419,9 +459,157 @@ def test_notify_cait_and_op_token_flow_are_unchanged_in_source() -> None:
     """AC6: the ntfy destination and op:// token resolution stay in the
     unchanged script; Cait delivery stays gated on CLIENT_HEALTH_NOTIFY_CAIT."""
     script = (INTELLIFORIA / "scripts" / "client_health.py").read_text()
+    # Static endpoints are supporting evidence, never proof of delivery.
     assert 'NTFY_URL = "https://ntfy.delo.sh/Intelliforia"' in script
     assert 'NTFY_TOKEN_REF = "op://DeLoSecrets/' in script
-    assert 'NOTIFY_CAIT_ENV = "CLIENT_HEALTH_NOTIFY_CAIT"' in script
-    assert '"1"' in script  # Cait only when the env is exactly "1"
 
+
+def _active_directives(text: str) -> str:
+    return "\n".join(line.strip() for line in text.splitlines()
+                     if line.strip() and not line.lstrip().startswith(("#", ";")))
+
+
+def _deny(*args, **kwargs):
+    raise AssertionError("forbidden live transport/process boundary")
+
+
+@needs_intelliforia
+def test_cait_guard_executes_source_with_inversion_control(private_source, monkeypatch):
+    monkeypatch.setenv("CLIENT_HEALTH_NOTIFY_CAIT", "0")
+    monkeypatch.setattr(socket, "socket", _deny)
+    monkeypatch.setattr(urllib.request, "urlopen", _deny)
+    monkeypatch.setattr(subprocess, "run", _deny)
+    path = private_source / "scripts/client_health.py"
+
+    def assert_no_cait(module):
+        calls = []
+        assert module["deliver"]("fixture", "synthetic", priority=2, tags="test", to_cait=True,
+                                 dry_run=False, ntfy=lambda *a: True,
+                                 cait=lambda *a: calls.append("cait")) is True
+        assert calls == [], "Cait was sent at env=0"
+
+    assert_no_cait(runpy.run_path(str(path)))
+    original = path.read_text()
+    assert '.strip() == "1"' in original
+    path.write_text(original.replace('.strip() == "1"', '.strip() != "1"'))
+    with pytest.raises(AssertionError, match="Cait was sent"):
+        assert_no_cait(runpy.run_path(str(path)))
+
+
+@needs_intelliforia
+def test_monday_exit_zero_is_not_delivery_proof(private_source, monkeypatch, tmp_path):
+    monkeypatch.setenv("CLIENT_HEALTH_NOTIFY_CAIT", "0")
+    monkeypatch.setattr(socket, "socket", _deny)
+    monkeypatch.setattr(urllib.request, "urlopen", _deny)
+    monkeypatch.setattr(subprocess, "run", _deny)
+    module = runpy.run_path(str(private_source / "scripts/client_health.py"))
+    # Synthetic, empty-client snapshot; no private/client data is read.
+    (tmp_path / "2026-11-23.json").write_text(json.dumps({
+        "generated_at": "2026-11-23T13:00:00Z", "organizations": [],
+    }))
+    calls = []
+    def refused(*args):
+        calls.append("ntfy-refused")
+        return False
+    assert module["run_summary"](tmp_path, datetime(2026, 11, 23, 13, 30), False,
+                                 refused, _deny) == 0
+    assert calls == ["ntfy-refused"]  # exit 0 even when nothing was delivered
+
+
+def _behavior_shell(tmp_path, states):
+    root = tmp_path / "behavior"
+    root.mkdir()
+    bin_dir = root / "bin"
+    bin_dir.mkdir()
+    for tool in ("readlink", "dirname", "mkdir", "flock"):
+        (bin_dir / tool).symlink_to(f"/usr/bin/{tool}")
+    def executable(name, body):
+        path = bin_dir / name
+        path.write_text("#!/bin/bash\n" + body)
+        path.chmod(0o700)
+    executable("systemctl", '''
+[[ "$*" == "--user is-active"*"intelliforia-pull-prod.service" ]] || exit 96
+n=0; [[ ! -f "$STATE_COUNT" ]] || read -r n < "$STATE_COUNT"
+IFS=, read -ra states <<< "$FAKE_STATES"
+state="${states[$n]:-inactive}"
+printf '%s' "$((n+1))" > "$STATE_COUNT"
+printf '%s\\n' "$state"
+[[ "$state" == active ]]
+''')
+    executable("sleep", 'printf "wait\\n" >> "$SLEEPS"\n')
+    for tool in ("ssh", "git", "docker", "curl", "wget", "op", "mise", "repo-sync"):
+        executable(tool, 'printf "DENIED:%s\\n" "${0##*/}" >> "$DENIED"; exit 97\n')
+    env = {"PATH": str(bin_dir), "HOME": str(root), "XDG_STATE_HOME": str(root / "state"),
+           "FAKE_STATES": states, "STATE_COUNT": str(root / "count"),
+           "SLEEPS": str(root / "sleeps"), "DENIED": str(root / "denied"),
+           "STAGING_TRACK_REPO_SYNC": str(bin_dir / "repo-sync"),
+           "STAGING_TRACK_CLONE": str(root / "no-clone")}
+    return root, env
+
+
+def _assert_wait(unit_text, tmp_path, states, waits):
+    active = _active_directives(unit_text)
+    commands = [line.split("=", 1)[1] for line in active.splitlines()
+                if line.startswith("ExecStartPre=")]
+    assert len(commands) == 1, "missing active ExecStartPre wait"
+    root, env = _behavior_shell(tmp_path, states)
+    args = shlex.split(commands[0])
+    assert args[:2] == ["/bin/sh", "-c"] and len(args) == 3
+    proc = subprocess.run(args, env=env, capture_output=True, text=True, check=False, timeout=5)
+    assert proc.returncode == 0
+    actual = (root / "sleeps").read_text().splitlines() if (root / "sleeps").exists() else []
+    assert len(actual) == waits
+    assert not (root / "denied").exists()
+
+
+@needs_intelliforia
+@pytest.mark.parametrize("states,waits", [("active,active,inactive", 2), ("inactive", 0)])
+def test_health_wait_consumes_active_directive(private_source, tmp_path, states, waits):
+    unit = (private_source / "infra/client-health/systemd/intelliforia-client-health.service").read_text()
+    normal = tmp_path / "normal"
+    normal.mkdir()
+    _assert_wait(unit, normal, states, waits)
+    negative = tmp_path / "negative"
+    negative.mkdir()
+    with pytest.raises(AssertionError, match="missing active ExecStartPre"):
+        _assert_wait(unit.replace("ExecStartPre=", "#ExecStartPre="), negative, states, waits)
+
+
+@needs_intelliforia
+@pytest.mark.parametrize("state", ["active", "activating", "inactive"])
+def test_staging_actual_script_stands_down_before_sync(private_source, tmp_path, state):
+    root, env = _behavior_shell(tmp_path, state)
+    script = private_source / "infra/staging/track-main.sh"
+    proc = subprocess.run(["/bin/bash", str(script)], env=env, capture_output=True,
+                          text=True, check=False, timeout=5)
+    if state != "inactive":
+        assert proc.returncode == 0
+        assert "not touching staging mid-refresh" in proc.stdout
+        assert not (root / "denied").exists()
+        # Negative control: remove the guard call only, execute the entire
+        # private copy again; it must reach the denied sync instead.
+        script.write_text(script.read_text().replace("if nightly_refresh_running; then", "if false; then"))
+        proc = subprocess.run(["/bin/bash", str(script)], env=env, capture_output=True,
+                              text=True, check=False, timeout=5)
+    assert proc.returncode != 0
+    assert (root / "denied").read_text().splitlines() == ["DENIED:repo-sync"]
+
+
+@needs_intelliforia
+def test_required_rollback_paths_exist_in_independent_sources():
+    for name in WAVE6:
+        expected = f"/home/delorenj/.config/systemd/user/{name}.timer"
+        entry = _ledger().entry(WAVE6[name][0])
+        assert entry.native.unit_file == expected
+        assert entry.rollback == [f"systemctl --user enable --now {expected}"]
+        assert Path(expected).is_file(), f"rollback source missing: {name}"
+        if name == "intelliforia-pull-prod":
+            owner = "pull-prod"
+        elif name == "intelliforia-staging-track-main":
+            owner = "staging"
+        else:
+            owner = "client-health"
+        source = INTELLIFORIA / f"infra/{owner}/systemd/{name}.timer"
+        # Compare active timer directives, not old explanatory comments.
+        assert _active_directives(Path(expected).read_text()) == _active_directives(source.read_text())
 

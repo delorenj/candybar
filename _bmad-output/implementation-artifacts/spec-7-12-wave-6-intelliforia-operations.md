@@ -116,20 +116,20 @@ Reconciliation of the existing wave-6 delivery against the ticket's eight accept
 
 ### AC1 — Monday verification gap resolved from actual scheduled history
 
-The ledger entry `systemd:intelliforia-client-health-monday.timer` still reads `status: cutover` with a null verification receipt. API history (`candybar history intelliforia-client-health-monday --json`) shows the receipt exists in fact — four scheduled terminal successes since cutover, newest first:
+The initial candidate left `systemd:intelliforia-client-health-monday.timer` at `cutover` with a null receipt. During review repair, the parent authorized the exact local-ledger verification command. `uv run candybar migrate verify systemd:intelliforia-client-health-monday.timer` exited 0; diff inspection confirmed **only Monday status, receipt and appended verification history changed**, with no runtime mutation. The entry now reads `verified`, invocation `a401a6d8-d4bd-5bde-8417-d542480fabef`, `at: 2026-11-02T13:30:00.567481Z` (terminal finish, not scheduled fire). Four actual scheduled terminal successes were sampled, newest first:
 
 | invocation | scheduled fire (UTC) | result | runtime | memory peak | cpu_load |
 |---|---|---|---|---|---|
 | 54c24cd1-fb24-5da4-b851-45f7cae5c72f | 2026-11-23T13:30:00Z | success exit 0 | 391 ms | 45,305,856 B | 0.64 |
 | 345c1737-9bb8-56ff-9ae1-083305ea575a | 2026-11-16T13:30:00Z | success exit 0 | 403 ms | 38,187,008 B | 0.56 |
 | ff07712f-7a90-5d96-aa79-bda2fd899bc3 | 2026-11-09T13:30:00Z | success exit 0 | 252 ms | 47,943,680 B | 1.23 |
-| a401a6d8-d4bd-5bde-8417-d542480fabef | 2026-11-02T13:30:00Z | success exit 0 | 344 ms | 34,259,968 B | 0.85 |
+| a401a6d8-d4bd-5bde-8417-d542480fabef | 2026-11-02T13:30:00Z | success exit 0 | 344 ms | 34,213,888 B | 0.85 |
 
-`a401a6d8…` at 2026-11-02T13:30Z is the first scheduled fire after `cutover_at` — exactly the 13:30Z instant the cutover record predicted (Monday 08:30 EST after the 2026-11-01 DST end). The join to the ledger's `verification` block is recorded here; the ledger write itself (`migrate verify` semantics) is a shared-ledger edit deferred to the parent/ledger-owner coordination per the ticket's scope note. No pass was fabricated and no job was resumed or toggled; all four jobs were found enabled and healthy, so there were no intentional pauses or retirements to preserve.
+`a401a6d8-d4bd-5bde-8417-d542480fabef` is the first scheduled fire after cutover: tick `tick:29893770` is 2026-11-02T13:30:00Z, actual `startedAt=2026-11-02T13:30:00.112864+00:00`, `finishedAt=2026-11-02T13:30:00.567481+00:00`, `runtimeMs=344`. These are different measurements: runtime is the runner's measured activation, not necessarily API start-to-finish duration. Its ledger verification proves terminal execution, **not successful summary delivery**. No job was resumed or toggled; all four were found enabled, and there were no observed pauses/retirements to reverse.
 
 ### AC2 — API readback matches the contract
 
-`candybar show` for all four (2026-11-29 ~04:2xZ): schedule, timezone America/New_York, runner `{kind: systemd, unit: <name>.service}` and state enabled exactly as the ledger records; jitter drops and Persistent→coalesce deviations remain recorded in the ledger and Monday's original non-persistent setting is kept (`deviations: []`, `Persistent=false` in the native schedule). DST pins in `tests/test_cand44_wave6_reconciliation.py` prove the registered crons keep local wall-clock across both transitions (04:15/05:30 at 09:15Z/09:30Z EST and 08:15Z/08:30Z EDT; Monday 08:30 → 13:30Z; staging 07:05 weekdays → 12:05Z EST / 11:05Z EDT). Runs counters at readback: pull-prod 34 invoked/34 succeeded, client-health 34/34, monday 5/5 (4 scheduled + the historical 10-26 manual smoke), staging 24/24. No discrepancy found.
+`candybar show` for all four (2026-11-29 ~09:2xZ / 04:2x EST): schedule, timezone America/New_York, runner `{kind: systemd, unit: <name>.service}` and state enabled exactly as the ledger records; jitter drops and Persistent→coalesce deviations remain recorded in the ledger and Monday's original non-persistent setting is kept (`deviations: []`, `Persistent=false` in the native schedule). DST pins in `tests/test_cand44_wave6_reconciliation.py` prove the registered crons keep local wall-clock across both transitions (04:15/05:30 at 09:15Z/10:30Z EST and 08:15Z/09:30Z EDT; Monday 08:30 → 13:30Z; staging 07:05 weekdays → 12:05Z EST / 11:05Z EDT). Runs counters at readback: pull-prod 34 invoked/34 succeeded, client-health 34/34, monday 5/5 (4 scheduled + the historical 10-26 manual smoke), staging 24/24. No discrepancy found.
 
 ### AC3 — no competing native clock; rollback retained
 
@@ -147,25 +147,41 @@ The ledger entry `systemd:intelliforia-client-health-monday.timer` still reads `
 
 `tests/test_cand44_wave6_reconciliation.py` drives the real systemd runner against a stub `systemctl`/`journalctl`: `Result=success` with `ExecMainStatus=75` (systemd's own mapping under the unchanged unit's `SuccessExitStatus=75`) records a Candybar success with no journal fetch; a non-listed exit (`Result=exit-code`, `ExecMainStatus=1`) records a failure with the exit status and the journal tail for that invocation id. No live 75 was induced (it needs an unreachable droplet); no notification was sent and no secret was read.
 
-### AC7 — scheduled results plus intended-effect evidence
+### AC7 — terminal execution proven; intended-effect acceptance INCOMPLETE
 
-No job was manually triggered. Recent natural scheduled fires and their effects, from API history and read-only journals (correlated by service, cadence and timestamps; the API is the source for terminal/metering):
+No job was manually triggered. Exact API `GET /invocations/{id}` reads during repair yielded the following. Tick/fire is the nominal UTC minute decoded from `tickId`; actual start and finish are separate API timestamps. `runtimeMs` is the runner measure, not necessarily the API timestamp delta. All rows are `trigger=scheduled`, `result=success`, `exitCode=0`.
 
-| job | latest sampled scheduled success (UTC) | metering | effect readback |
+| job / sampled UUID | tick/fire UTC | actual startedAt → finishedAt (UTC) | runtimeMs / memoryPeakBytes / cpuSeconds |
 |---|---|---|---|
-| pull-prod | 2026-11-29T08:15Z (04:15 EST) | 6m58s, 513.3 MB peak, cpu_load 0.10 (journal: consumed 40.8 s CPU) | journal start/finish of the prod-dump rebuild; the staging data refresh runs in the unchanged `ExecStartPost` |
-| client-health | 2026-11-28T10:30Z (05:30 EST) | 545 ms, 39.5 MB, cpu_load 0.48 | journal: `health snapshot: …/2026-11-28.json (12 organizations)`, `no tripwires fire today` |
-| client-health-monday | 2026-11-23T13:30Z | 391 ms, 45.3 MB, cpu_load 0.64 | journal start/finish; the per-client summary is delivered to the ntfy topic by the unchanged script (prints only on skip/failure paths), so a clean journal plus exit 0 is the bounded evidence — no notification was induced |
-| staging-track-main | 2026-11-27T12:05Z | 7.9 s, 49.3 MB, cpu_load 0.08 | 11-26 journal shows the real deploy path (`repo-sync` to `a7cfb109`, pin/image/container labels compared, "staging is not on origin/main — deploying", preflight, image build/ship); the 7.9 s runs are the already-on-main no-op path |
+| pull-prod `20cb6dcb-810d-5ead-9fa0-43135837af74` | 2026-11-29 09:15 (`tick:29932395`) | 09:15:00.097428 → 09:21:58.376474 | 418274 / 538234880 / 40.793583 |
+| health `ac8e5a7c-96c1-5693-88b1-2421cb71b6d5` | 2026-11-28 10:30 (`tick:29931030`) | 10:30:00.045684 → 10:30:00.640878 | 545 / 41414656 / 0.261224 |
+| monday `54c24cd1-fb24-5da4-b851-45f7cae5c72f` | 2026-11-23 13:30 (`tick:29924010`) | 13:30:00.161495 → 13:30:00.623250 | 391 / 45305856 / 0.250533 |
+| staging `403f8e12-0a37-5c06-b31d-1778beea64d5` | 2026-11-27 12:05 (`tick:29929685`) | 12:05:00.031307 → 12:05:07.931343 | 7895 / 51699712 / 0.632251 |
 
-Historical receipts for the three `verified` entries remain the ledger's recorded invocations (`10fce7ac…`, `646c98b6…`, `fa088f62…`); Monday's historical receipts are the table in AC1. Registration/dispatch alone is not claimed as proof anywhere.
+Original scheduled ledger receipts were read individually, all terminal successes: pull `10fce7ac-3a66-5e1f-aa05-a21a21025566` (2026-10-27 start 08:15:00.108219Z, finish 08:21:40.452831Z, 400340 ms/460292096 B); health `646c98b6-b876-5e7f-bdd0-b26c5583acb3` (start 09:30:00.163258Z, finish 09:30:00.620239Z, 450 ms/39440384 B); staging `fa088f62-9a9f-5623-9c3f-cf4459deb2a4` (start 11:05:00.094923Z, finish 11:05:08.450285Z, 8350 ms/49856512 B). Their historical `cpuSeconds` is null (not zero); original cpuLoad values remain in the ledger. Monday's first receipt is detailed in AC1.
 
-### AC8 — checks run, and checks not run
+Bounded journal observations: nightly health 11-28 wrote a snapshot (12 organizations) and reported no tripwires; pull-prod 11-29 had clean start/finish; staging 11-26 began a real deploy of `a7cfb109` and image shipping. These do **not** independently prove both local+staging data freshness or completion/health of that staging deployment. The short 11-27 staging runtime alone does **not** prove an already-on-main no-op; the initial candidate's inference is withdrawn.
 
-- `uv run pytest -q tests/test_cand44_wave6_reconciliation.py tests/test_systemd_runner.py tests/test_migrate_ops.py tests/test_migrate_ledger_native.py tests/test_wave5_acceptance.py tests/test_wave1_acceptance.py tests/test_wave3_dst.py` — **185 passed, 7 skipped** (8.61 s). The new file alone: **26 passed** (0.63 s). All fixtures are private; no test touches live sends, services or the registry.
-- `uv run ruff check tests/test_cand44_wave6_reconciliation.py` — clean.
-- `uv run candybar doctor --repo . --live --json` from this checkout — **exit 2 (status unknown)**: repo check passes; machine violations `systemd:system:update-notifier-download.timer` and `systemd:system:update-notifier-motd.timer` and unknown ownership `hermes:earshot-pm:b0a35860840f` remain visible — the same pre-existing findings CAND-43 recorded on 2026-11-29 earlier; none involves the wave-6 jobs and none was silenced or disabled. Exit 2 is "could not audit", never green; remote hosts, other users' crontabs and n8n-without-export stay outside its audit.
-- Not run: the full pytest suite and full-repo ruff (no daemon/policy code changed; scoped selection above covers the touched paths), any live installer re-run, any `candybar run`.
+**F1 / AC6 and AC7 unresolved:** clean Monday journal plus exit 0 does **not** prove summary delivery. The unchanged owning script's `run_summary()` ignores `deliver()`'s boolean and returns 0; a non-2xx opener response can make `send_ntfy()` return False silently. The new isolated test exercises actual source with an empty synthetic snapshot, ntfy returning False and Cait denied, and demonstrates exit 0 with zero deliveries. No existing ntfy server receipt was obtained in this bounded repair; no cache/message bodies were read or persisted, no notification was sent, and no owner script was fixed. Therefore AC6's scheduled token/delivery-path demonstration and AC7's Monday intended effect are **NOT PASS**, regardless of the ledger's terminal verification.
 
-**Remaining actions (owner):** (1) apply the ledger `verify` join for `systemd:intelliforia-client-health-monday.timer` (invocation `a401a6d8-d4bd-5bde-8417-d542480fabef`, scheduled success 2026-11-02T13:30Z) — shared-ledger edit, parent/ledger-owner coordination; (2) independent spec and quality review of this candidate; (3) push/merge after review — parent-owned. No Plane state, labels or assignee were changed.
+### AC8 — revised gates, required private-host acceptance and limits
+
+Source consumers require `7819ae59a41a873f4a4d0f09d8f977be49d1fc1a` from IntelliForia. Every one of the 16 consumed paths (listed in `PRIVATE_FILES` in the test) must match its `git show REV:path` bytes and the revision must be an ancestor of `origin/main`; dirty/wrong-source inputs fail before execution. No private implementation code is committed. Installer executions use private copies/HOME/config and stub systemctl. Actual client-health consumers deny socket, urllib and subprocess boundaries, injecting synthetic in-memory transports only. Health waits consume parsed **active** ExecStartPre directives; active→active→idle waits twice, idle waits zero times; commenting out the directive is a checked negative control. The full private staging script runs with a restricted PATH, private locks and denied sync/ssh/git/docker/op/mise: active and activating stand down without sync, idle reaches the denied sync; removal of the guard demonstrably reaches denied sync. Actual `deliver()` at Cait env 0 produces zero Cait callbacks, while an inverted predicate in the private copy is caught. Required host rollback tests check independently specified absolute paths exist and their active timer directives match committed owner sources.
+
+Required host command (missing/wrong source is failure, not skip):
+
+```bash
+CAND44_REQUIRE_PRIVATE=1 CAND44_SOURCE=/home/delorenj/code/intelliforia \
+  uv run pytest -q tests/test_cand44_wave6_reconciliation.py
+```
+
+- New file required host mode: **34 passed** (1.28 s).
+- Same required-mode prefix plus `tests/test_systemd_runner.py tests/test_migrate_ops.py tests/test_migrate_ledger_native.py tests/test_wave5_acceptance.py tests/test_wave1_acceptance.py tests/test_wave3_dst.py`: **193 passed, 7 skipped** (12.67 s; final rerun 9.03 s). Earlier run: **192 passed, 7 skipped, 1 failed** in existing `test_the_systemctl_client_is_registered_so_shutdown_can_reach_it` (shutdown timing returned spawn_error/None); unchanged rerun passed. No source repair was made for that timing-sensitive test.
+- Public-CI simulation with absent source, no required flag: **16 passed, 18 skipped** (explicitly optional, not host acceptance).
+- Required-mode missing-source and wrong-repo controls each exited **1**, one setup error, as expected (`required CAND44_SOURCE missing` / `required provenance object missing`).
+- `uv run ruff check tests/test_cand44_wave6_reconciliation.py` and `git diff --check`: pass.
+- Exact `uv run candybar doctor --repo . --live --json` re-run from **main checkout** during repair: **exit 2/status unknown**, repo pass; same two system update-notifier violations and earshot external-owner unknown, unchanged and visible. The earlier worktree audit is not substituted for this main-checkout requirement.
+- Not run: full pytest/full-repo ruff, live installer, any manual job execution or notification transport, ntfy receipt recovery. Independent re-review remains pending.
+
+**Checkpoint / executable next action:** IntelliForia/notification-service owner must supply a bounded read-only summary-acceptance receipt for a natural Monday fire (e.g. 2026-11-23 13:30Z), retaining only topic/status/time/message-ID metadata, no body/client data or credentials; inspect existing server logs/cache under their ownership rather than send a test. Likewise obtain bounded scheduled pull local+staging freshness and completed staging revision/health or explicit stand-down evidence. Parent can delegate these read-only proofs and re-review this candidate; no generic publication permission is needed. Until those effects are proven, AC6/7 remain incomplete and this is a truthful source/evidence checkpoint, **not completion**. Monday ledger receipt is now reconciled; no remaining coordination blocker is asserted. No Plane write, live mutation, private-source edit, push or landing occurred.
 </content>
