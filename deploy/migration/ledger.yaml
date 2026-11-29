@@ -1538,13 +1538,13 @@ jobs:
   - systemctl --user disable --now cache-prune.timer
   rollback:
   - systemctl --user enable --now /home/delorenj/code/infra/systemd/user/cache-prune.timer
-  status: cutover
+  status: verified
   candybar_id: 01a17941-5879-7692-beb8-549ad17f3e8d
   cutover_at: '2026-10-26T17:28:08.575118Z'
   verification:
-    invocation_id: null
-    result: null
-    at: null
+    invocation_id: 547b21ea-a9a8-5e03-99d4-0cf294a8cac7
+    result: success
+    at: '2026-11-01T10:08:12.983703Z'
   disable_pending: false
   history:
   - at: '2026-10-26T17:23:13.841635Z'
@@ -1555,6 +1555,10 @@ jobs:
     action: cutover
     outcome: ok
     detail: candybar 01a17941-5879-7692-beb8-549ad17f3e8d enabled; first fire 2026-11-01T10:07:00Z
+  - at: '2026-11-29T08:14:05.202558Z'
+    action: verify
+    outcome: ok
+    detail: invocation 547b21ea-a9a8-5e03-99d4-0cf294a8cac7 (scheduled) success exit=0 runtime=72906ms memory=3637362688B cpu=0.6085
 - id: systemd:docker-prune.timer
   wave: '7.7'
   candybar:
