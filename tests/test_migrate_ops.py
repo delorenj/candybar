@@ -774,6 +774,12 @@ def test_verify_on_result_parity_for_a_natively_failing_job(
 ) -> None:
     ledger = load_ledger(ledger_path)
     ledger.jobs[0].native_failing = True
+    ledger.jobs[0].record(
+        T0 - timedelta(hours=1),
+        "baseline",
+        "fail",
+        "Native journal receipt: already failed before cutover, exit 1",
+    )
     save_ledger(ledger_path, ledger)
     cid = cut(world, ledger_path)
     world.invocations[cid] = [run_row("scheduled", "fail", T0 + timedelta(hours=1))]

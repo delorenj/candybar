@@ -5,10 +5,11 @@ rely on:
 
 - **cutover**: register the candybar DISABLED -> retire the native scheduler
   (the ledger's `disable` commands, then a probe that it is retired) -> enable
-  the candybar. Any failure after the native scheduler was touched restores
-  it with the `rollback` commands and leaves the candybar disabled, so a job
-  never ends up on two schedulers or on none. Refused inside the guard
-  window around a native or candybar fire (`refusal`).
+  the candybar. Failure after native retirement restores it first. An uncertain
+  enable response also needs a best-effort disable; if that fails, pending
+  recovery may temporarily leave two clocks (availability first, not verified
+  single-clock operation). Refused inside the guard window around a native or
+  candybar fire (`refusal`).
 - **rollback**: restore the native scheduler FIRST (and probe it active),
   then disable the candybar best effort. With the daemon down the native
   scheduler is still restored; the entry records `disable_pending` and a
@@ -16,7 +17,7 @@ rely on:
   enabled: the job keeps one scheduler.
 - **verify**: the first scheduled (or misfire) invocation after cutover is
   the proof. Never a manual run (AD-21). A job that already failed natively
-  (`native_failing`) verifies on result parity.
+  (`native_failing` plus documented baseline evidence) verifies on result parity.
 
 - **decommission**: retire a job for good. The native scheduler is left (or
   put) retired, the candybar is disabled, and the entry becomes the terminal
@@ -498,7 +499,7 @@ def _cutover(
                 save_ledger(path, ledger)
                 try:
                     host.api.set_enabled(candybar_id, False)
-                except ApiError as exc:
+                except Exception as exc:  # noqa: BLE001 - cleanup must retain pending even for a surprising response
                     entry.record(
                         host.now(), "rollback", "pending", f"candybar disable: {exc}"
                     )
@@ -629,7 +630,25 @@ def _verify(host: Host, path: Path, ledger: Ledger, entry: LedgerEntry) -> int:
         f"runtime={first.get('runtimeMs')}ms memory={first.get('memoryPeakBytes')}B "
         f"cpu={first.get('cpuLoad')}"
     )
-    if result == "success" or entry.native_failing:
+    baseline = next(
+        (
+            event
+            for event in reversed(entry.history)
+            if event.action == "baseline"
+            and event.outcome == "fail"
+            and event.detail.strip()
+            and event.at <= entry.cutover_at
+        ),
+        None,
+    )
+    documented_deviation = any(
+        note.casefold().startswith("baseline:") and note.partition(":")[2].strip()
+        for note in entry.deviations
+    )
+    parity_documented = baseline is not None or documented_deviation
+    if result == "fail" and entry.native_failing and not parity_documented:
+        detail += "; native_failing has no documented pre-cutover baseline (Baseline: deviation or history action=baseline, outcome=fail, detail=evidence)"
+    if result == "success" or (entry.native_failing and parity_documented):
         entry.status = STATUS_VERIFIED
         entry.verification = Verification(
             invocation_id=str(first["id"]),
@@ -710,6 +729,26 @@ def _rollback(
             "native scheduler restored" + (f": {reason}" if reason else ""),
         )
         save_ledger(path, ledger)  # the restore is on disk before the API is tried
+    elif entry.status == STATUS_ROLLED_BACK and entry.disable_pending:
+        # A prior restore is not proof that the native clock still works now.
+        # Re-establish it before disabling the remaining Candybar clock.
+        try:
+            state = host.probe(entry)
+            failure = None if state.active else _restore_native(host, entry)
+        except Exception as exc:  # noqa: BLE001 - retain pending recovery on an unexpected state-read failure
+            failure = f"unexpected {type(exc).__name__}: {exc}"
+        if failure is not None:
+            entry.record(
+                host.now(),
+                "rollback",
+                "failed",
+                f"native not restored on resume: {failure}",
+            )
+            save_ledger(path, ledger)
+            host.echo(
+                f"rollback FAILED: {failure}. Candybar disable remains pending; fix the native restore and re-run."
+            )
+            return EXIT_FAILED
     if entry.candybar_id and entry.disable_pending:
         try:
             host.api.set_enabled(entry.candybar_id, False)

@@ -8,6 +8,7 @@ stdlib `urllib` only, like the rest of the CLI.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import urllib.error
@@ -24,7 +25,11 @@ class ApiError(Exception):
     """The API answered with an error (status set) or could not be reached (status None)."""
 
     def __init__(
-        self, message: str, *, status: int | None = None, problem: dict[str, Any] | None = None
+        self,
+        message: str,
+        *,
+        status: int | None = None,
+        problem: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(message)
         self.status = status
@@ -54,8 +59,17 @@ class CandybarApi:
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 raw = response.read().decode()
+            return json.loads(raw) if raw else None
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode(errors="replace")
+            # Error bodies can be truncated too; preserve the HTTP status, but
+            # never let their transport/decoding failure escape ApiError.
+            try:
+                detail = exc.read().decode(errors="replace")
+            except (http.client.HTTPException, OSError) as read_error:
+                raise ApiError(
+                    f"{method} {path}: {exc.code} unreadable error response: {read_error}",
+                    status=exc.code,
+                ) from read_error
             problem: dict[str, Any] | None = None
             try:
                 parsed = json.loads(detail)
@@ -65,11 +79,14 @@ class CandybarApi:
             except json.JSONDecodeError:
                 pass
             raise ApiError(
-                f"{method} {path}: {exc.code} {detail}", status=exc.code, problem=problem
+                f"{method} {path}: {exc.code} {detail}",
+                status=exc.code,
+                problem=problem,
             ) from exc
-        except (urllib.error.URLError, OSError, TimeoutError) as exc:
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as exc:
             raise ApiError(f"candybar API unreachable at {self.base}: {exc}") from exc
-        return json.loads(raw) if raw else None
+        except (UnicodeError, json.JSONDecodeError) as exc:
+            raise ApiError(f"{method} {path}: invalid API response: {exc}") from exc
 
     @staticmethod
     def _id(candybar_id: str) -> str:
@@ -102,14 +119,29 @@ class CandybarApi:
     def runner(self, candybar_id: str) -> dict[str, Any]:
         return self._call("GET", f"/candybars/{self._id(candybar_id)}/runner")
 
+    def _object_call(
+        self, method: str, path: str, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        result = self._call(method, path, body)
+        if not isinstance(result, dict):
+            raise ApiError(f"{method} {path}: expected an API object response")
+        return result
+
     def register(self, definition: dict[str, Any]) -> dict[str, Any]:
-        return self._call("POST", "/candybars", definition)
+        result = self._object_call("POST", "/candybars", definition)
+        if not isinstance(result.get("id"), str) or not result["id"]:
+            raise ApiError(
+                "POST /candybars: missing registration identity in API response"
+            )
+        return result
 
     def update(self, candybar_id: str, changes: dict[str, Any]) -> dict[str, Any]:
-        return self._call("PATCH", f"/candybars/{self._id(candybar_id)}", changes)
+        return self._object_call(
+            "PATCH", f"/candybars/{self._id(candybar_id)}", changes
+        )
 
     def set_enabled(self, candybar_id: str, enabled: bool) -> dict[str, Any]:
-        return self._call(
+        return self._object_call(
             "POST", f"/candybars/{self._id(candybar_id)}/enabled", {"enabled": enabled}
         )
 
@@ -155,27 +187,37 @@ class CandybarApi:
 
     def skip_day(self, candybar_id: str, day: str) -> dict[str, Any]:
         return self._call(
-            "POST", f"/candybars/{self._id(candybar_id)}/skip-rest-of-day", {"date": day}
+            "POST",
+            f"/candybars/{self._id(candybar_id)}/skip-rest-of-day",
+            {"date": day},
         )
 
     def set_noise(self, candybar_id: str, noise: bool) -> dict[str, Any]:
-        return self._call("PUT" if noise else "DELETE", f"/candybars/{self._id(candybar_id)}/noise")
+        return self._call(
+            "PUT" if noise else "DELETE", f"/candybars/{self._id(candybar_id)}/noise"
+        )
 
     # The steward contract (steward-contract.md): archive, profile, steward tasks.
 
     def set_archived(self, candybar_id: str, archived: bool) -> dict[str, Any]:
         return self._call(
-            "POST", f"/candybars/{self._id(candybar_id)}/archived", {"archived": archived}
+            "POST",
+            f"/candybars/{self._id(candybar_id)}/archived",
+            {"archived": archived},
         )
 
     def profile(self, candybar_id: str) -> dict[str, Any]:
         return self._call("GET", f"/candybars/{self._id(candybar_id)}/profile")
 
     def steward(self, candybar_id: str, action: str) -> dict[str, Any]:
-        return self._call("POST", f"/candybars/{self._id(candybar_id)}/steward", {"action": action})
+        return self._call(
+            "POST", f"/candybars/{self._id(candybar_id)}/steward", {"action": action}
+        )
 
     def candybar_tasks(self, candybar_id: str, limit: int = 20) -> list[dict[str, Any]]:
-        body = self._call("GET", f"/candybars/{self._id(candybar_id)}/steward/tasks?limit={limit}")
+        body = self._call(
+            "GET", f"/candybars/{self._id(candybar_id)}/steward/tasks?limit={limit}"
+        )
         return list(body.get("tasks", []))
 
     def cancel_task(self, task_id: str) -> dict[str, Any]:

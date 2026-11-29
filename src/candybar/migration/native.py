@@ -130,38 +130,102 @@ def cron_fires(
 
 def _probe_systemd(native: NativeScheduler, shell: Shell) -> NativeState:
     unit = _q(native.unit or "")
-    enabled = shell(f"systemctl --user is-enabled {unit} || true").out.strip()
-    active = shell(f"systemctl --user is-active {unit} || true").out.strip()
+    enabled_result = shell(f"systemctl --user is-enabled {unit}")
+    active_result = shell(f"systemctl --user is-active {unit}")
     listed = shell(f"systemctl --user list-timers --all --output=json {unit}")
-    entry: dict = {}
-    if listed.ok:
-        try:
-            rows = json.loads(listed.out or "[]")
-        except json.JSONDecodeError:
-            rows = []
-        entry = next(
-            (r for r in rows if isinstance(r, dict) and r.get("unit") == native.unit),
-            {},
+    enabled, active = enabled_result.out.strip(), active_result.out.strip()
+    detail = f"{native.unit}: is-enabled={enabled or '?'} is-active={active or '?'}"
+
+    # systemctl uses nonzero exits for legitimate negative states. Accept only
+    # known state/exit pairs, never an empty stdout caused by a failed manager.
+    enabled_known = (
+        (
+            enabled_result.rc == 0
+            and enabled
+            in ENABLED_STATES
+            | {
+                "linked",
+                "linked-runtime",
+                "alias",
+                "static",
+                "indirect",
+                "generated",
+                "transient",
+                "disabled",
+                "masked",
+                "masked-runtime",
+                "not-found",
+            }
         )
+        or (
+            enabled_result.rc == 1
+            and enabled
+            in {"disabled", "masked", "masked-runtime", "linked", "linked-runtime"}
+        )
+        or (enabled_result.rc == 4 and enabled == "not-found")
+    )
+
+    def active_known(result: ShellResult) -> bool:
+        state = result.out.strip()
+        return (
+            (
+                result.rc == 0
+                and state in RUNNING_STATES | {"inactive", "failed", "unknown"}
+            )
+            or (result.rc == 3 and state in {"inactive", "failed"})
+            or (result.rc == 4 and state in {"inactive", "unknown"})
+        )
+
+    if not enabled_known or not active_known(active_result) or not listed.ok:
+        errors = "; ".join(
+            r.err.strip() for r in (enabled_result, active_result, listed) if r.err
+        )
+        return NativeState(
+            False, False, detail=f"{detail}; state read failed: {errors}"
+        )
+    try:
+        rows = json.loads(listed.out)
+        if not isinstance(rows, list):
+            raise TypeError("list-timers did not return a list")
+    except (ValueError, TypeError) as exc:
+        return NativeState(False, False, detail=f"{detail}; invalid list-timers: {exc}")
+    entry = next(
+        (r for r in rows if isinstance(r, dict) and r.get("unit") == native.unit), {}
+    )
     running = False
     service = entry.get("activates")
     if isinstance(service, str) and service:
-        state = shell(f"systemctl --user is-active {_q(service)} || true").out.strip()
-        running = state in RUNNING_STATES
-    is_active = active == "active"
+        service_result = shell(f"systemctl --user is-active {_q(service)}")
+        if not active_known(service_result):
+            return NativeState(
+                False,
+                False,
+                detail=f"{detail}; {service} state unreadable: {service_result.err}",
+            )
+        running = service_result.out.strip() in RUNNING_STATES
+    is_active = active in RUNNING_STATES
     return NativeState(
         active=is_active,
-        retired=not is_active and enabled not in ENABLED_STATES,
+        retired=(
+            active in {"inactive", "failed"}
+            or (active == "unknown" and enabled == "not-found")
+        )
+        and enabled in {"disabled", "masked", "masked-runtime", "not-found"},
         next_fire=_usec(entry.get("next")) if is_active else None,
         last_fire=_usec(entry.get("last")),
         running=running,
-        detail=f"{native.unit}: is-enabled={enabled or '?'} is-active={active or '?'}"
-        + (f", {service} running" if running else ""),
+        detail=detail + (f", {service} running" if running else ""),
     )
 
 
 def _probe_crontab(native: NativeScheduler, shell: Shell, now: datetime) -> NativeState:
-    listed = shell("crontab -l 2>/dev/null || true")
+    listed = shell("crontab -l")
+    if not listed.ok:
+        return NativeState(
+            False,
+            False,
+            detail=f"crontab read failed (exit {listed.rc}): {listed.err.strip()}",
+        )
     lines = [line.rstrip() for line in listed.out.splitlines()]
     present = (native.line or "").rstrip() in lines
     prev, nxt = cron_fires(native.cron or "", native.timezone or "UTC", now)
