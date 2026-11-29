@@ -21,11 +21,34 @@ from candybar.registry.schema_guard import SchemaGate
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def _wrapper_fixture(tmp_path: Path) -> Path:
+def _wrapper_fixture(
+    tmp_path: Path, *, rel: str = "/user.slice/fixture.service/main", writable: bool = True,
+) -> Path:
     wrapper = tmp_path / "deploy" / "host" / "run-executor.sh"
     wrapper.parent.mkdir(parents=True)
-    wrapper.write_bytes((ROOT / "deploy" / "host" / "run-executor.sh").read_bytes())
+    source = (ROOT / "deploy" / "host" / "run-executor.sh").read_bytes()
+    # Redirect only filesystem inputs in the private copy, not its condition
+    # or branch bodies. The shell's real -w check uses disposable files.
+    wrapper.write_bytes(source.replace(b"/sys/fs/cgroup", b"${CAND34_CGROUP_FS}"))
     wrapper.chmod(0o755)
+    proc = tmp_path / "proc-cgroup"
+    proc.write_text(f"0::{rel}\n")
+    cgroup_fs = tmp_path / "cgroupfs"
+    parent = cgroup_fs / str(Path(rel).parent).lstrip("/")
+    parent.mkdir(parents=True)
+    if writable:
+        (parent / "cgroup.procs").write_text("")
+    commands = tmp_path / "fixture-bin"
+    commands.mkdir()
+    sed = commands / "sed"
+    sed.write_text(
+        "#!/bin/sh\n"
+        "[ \"$#\" -eq 3 ] && [ \"$1\" = -n ] && "
+        "[ \"$2\" = 's/^0:://p' ] && [ \"$3\" = /proc/self/cgroup ] || exit 64\n"
+        "printf 'read\\n' >> \"$CAND34_PROC_READ\"\n"
+        "exec /usr/bin/sed \"$1\" \"$2\" \"$CAND34_PROC_CGROUP\"\n"
+    )
+    sed.chmod(0o755)
     fake = tmp_path / ".venv" / "bin" / "candybar"
     fake.parent.mkdir(parents=True)
     fake.write_text(
@@ -38,39 +61,57 @@ def _wrapper_fixture(tmp_path: Path) -> Path:
     return wrapper
 
 
-def _run_wrapper(wrapper: Path, override: str | None) -> dict[str, object]:
+def _run_wrapper(wrapper: Path, override: str | None) -> subprocess.CompletedProcess[str]:
+    root = wrapper.parents[2]
     env = os.environ.copy()
     env.pop("CANDYBAR_CGROUP_ROOT", None)
+    env.update({
+        "PATH": str(root / "fixture-bin") + os.pathsep + env.get("PATH", os.defpath),
+        "CAND34_CGROUP_FS": str(root / "cgroupfs"),
+        "CAND34_PROC_CGROUP": str(root / "proc-cgroup"),
+        "CAND34_PROC_READ": str(root / "proc-read"),
+    })
     if override is not None:
         env["CANDYBAR_CGROUP_ROOT"] = override
-    result = subprocess.run(
+    return subprocess.run(
         [str(wrapper)], env=env, cwd=wrapper.parent, capture_output=True,
         text=True, check=True, timeout=5,
     )
-    assert "daemon" in result.stdout
-    return json.loads(result.stdout)
 
 
 @pytest.mark.parametrize("override", ["", "/disposable/cgroup/root"])
 def test_wrapper_preserves_explicit_scope_override(tmp_path: Path, override: str) -> None:
-    assert _run_wrapper(_wrapper_fixture(tmp_path), override) == {
+    result = _run_wrapper(_wrapper_fixture(tmp_path), override)
+    assert json.loads(result.stdout) == {
         "argv": ["daemon", "--roles", "executor"], "cgroup": override,
     }
+    assert not (tmp_path / "proc-read").exists()
+    assert result.stderr == ""
 
 
-def test_wrapper_derives_delegated_scope_or_documents_unscoped_fallback(tmp_path: Path) -> None:
+def test_wrapper_selects_writable_delegated_parent(tmp_path: Path) -> None:
     wrapper = _wrapper_fixture(tmp_path)
     result = _run_wrapper(wrapper, None)
-    assert result["argv"] == ["daemon", "--roles", "executor"]
-    rel = next(
-        (line.removeprefix("0::") for line in Path("/proc/self/cgroup").read_text().splitlines()
-         if line.startswith("0::")), ""
-    )
-    parent = Path("/sys/fs/cgroup" + str(Path(rel).parent))
-    expected = str(parent) if Path(rel).name == "main" and os.access(parent / "cgroup.procs", os.W_OK) else ""
-    # A shell outside the delegated unit cannot simulate main. It must take
-    # the documented no-delegation path, never fail or run an actual job.
-    assert result["cgroup"] == expected
+    assert json.loads(result.stdout) == {
+        "argv": ["daemon", "--roles", "executor"],
+        "cgroup": str(tmp_path / "cgroupfs" / "user.slice" / "fixture.service"),
+    }
+    assert (tmp_path / "proc-read").read_text() == "read\n"
+    assert result.stderr == ""
+
+
+@pytest.mark.parametrize(
+    "rel,writable", [("/user.slice/fixture.service/other", True),
+                     ("/user.slice/fixture.service/main", False)],
+)
+def test_wrapper_falls_back_without_delegation(tmp_path: Path, rel: str, writable: bool) -> None:
+    wrapper = _wrapper_fixture(tmp_path, rel=rel, writable=writable)
+    result = _run_wrapper(wrapper, None)
+    assert json.loads(result.stdout) == {
+        "argv": ["daemon", "--roles", "executor"], "cgroup": "",
+    }
+    assert (tmp_path / "proc-read").read_text() == "read\n"
+    assert f"no delegated cgroup at {rel}; invocations run unscoped" in result.stderr
 
 
 def test_guard_recloses_fetch_loop_after_cached_open(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -84,7 +125,11 @@ def test_guard_recloses_fetch_loop_after_cached_open(monkeypatch: pytest.MonkeyP
 
     class Sub:
         async def fetch(self, *_args: object, **_kwargs: object) -> list[object]:
+            # A broken guard must fail, not starve wait_for with synchronous
+            # empty fetches. Bound the regression even if the gate is bypassed.
+            await asyncio.sleep(0)
             seen.append("fetch")
+            assert seen.count("fetch") <= 1, "invoke fetched again before schema reclosure stopped it"
             return []
 
         async def unsubscribe(self) -> None:
