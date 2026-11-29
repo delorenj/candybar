@@ -49,7 +49,7 @@ Base: REST over HTTPS at `https://candybar.delo.sh` (live since 2026-10-26), plu
 | `invocation.started` | an invocation starts | `candybarId`, `invocationId`, `trigger` (`scheduled`/`manual`/`misfire`), `row` |
 | `invocation.completed` | an invocation completes | as above, plus `result` (`success`/`fail`); `row.lastResult` set |
 | `skip.applied` | a skip is applied | `candybarId`, `reason`, `row`. `reason` is `occurrence` or `rest_of_day` for operator skips (the only ones whose `row.skipped` is true), or a system skip: `misfire_coalesced`, `overlap`, `executor_backlog_coalesced`, `disabled` |
-| `definition.changed` | a definition is created or updated, incl. `enabled` | `candybarId`, `change` (`created`/`updated`), `definition` (the `GET /candybars` shape), `changes` (updates only: the changed visible fields); `rows` when the stream has a window |
+| `definition.changed` | a definition is created or updated, incl. `enabled` | `candybarId`, `change` (`created`/`updated`), `definition` (the `GET /candybars` fields excluding `cost`), `changes` (updates only: the changed visible fields); `rows` when the stream has a window |
 | `current.advanced` | a tick or definition change moves the current row | `cut`, `current` (a `/schedule` row, or `null` when nothing is upcoming) |
 | `reset` | the server cannot guarantee continuity | `reason` (`unresumable`, `update_failed`, `render_failed`), `cut`, `current` |
 

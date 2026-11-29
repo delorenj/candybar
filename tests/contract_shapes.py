@@ -43,10 +43,20 @@ def _brace_fields(route: str) -> list[tuple[str, str | None]]:
 LIST_FIELDS = _brace_fields("GET /candybars")
 EXTRA_SINGLE_FIELDS = _brace_fields("GET /candybars/{id}")
 LIST_KEYS = {name for name, _ in LIST_FIELDS}
-# The stream's `definition` is a patch of name/schedule/noise (the client never replaces a
-# whole definition from it), so it is the list shape without the derived cost: a client
-# re-reads `GET /candybars` for that.
-STREAM_DEFINITION_KEYS = LIST_KEYS - {"cost"}
+
+
+def _stream_definition_keys() -> set[str]:
+    """The REST list fields minus the exclusions stated on the SSE contract row."""
+    section = CONTRACT.read_text(encoding="utf-8").split("### Live updates", 1)[1]
+    line = next(ln for ln in section.splitlines() if ln.startswith("| `definition.changed` |"))
+    field_rule = re.search(r"`GET /candybars` fields excluding ((?:`\w+`(?:, )?)*)", line)
+    assert field_rule, "SSE definition must specify its difference from the REST list"
+    excluded = set(re.findall(r"`(\w+)`", field_rule.group(1)))
+    assert excluded and excluded <= LIST_KEYS, "invalid SSE definition exclusions"
+    return LIST_KEYS - excluded
+
+
+STREAM_DEFINITION_KEYS = _stream_definition_keys()
 SINGLE_KEYS = LIST_KEYS | {name for name, _ in EXTRA_SINGLE_FIELDS}
 
 
