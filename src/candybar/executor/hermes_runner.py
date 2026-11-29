@@ -73,9 +73,12 @@ def parse_result_line(stdout: str) -> ResultFile | None:
             doc = json.loads(line[len(RESULT_PREFIX) :])
         except ValueError:
             return None
-        if not isinstance(doc, dict) or doc.get("status") not in {"completed", "failed", "unknown"}:
+        if not isinstance(doc, dict):
             return None
-        ok = doc["status"] == "completed"
+        status = doc.get("status")
+        if not isinstance(status, str) or status not in {"completed", "failed", "unknown"}:
+            return None
+        ok = status == "completed"
         error = doc.get("error")
         message = None
         if not ok:

@@ -165,6 +165,11 @@ def test_parse_missing_or_unrecognized_status_is_none() -> None:
     assert parse_result_line(_line(status="bogus", input_tokens=3)) is None
 
 
+@pytest.mark.parametrize("status", [[], {}, ["completed"], {"s": "completed"}, 0, 1.5])
+def test_parse_non_string_status_is_malformed_not_a_crash(status: object) -> None:
+    assert parse_result_line(_line(status=status, input_tokens=3)) is None
+
+
 # ---------------------------------------------------------------------------
 # run_target with a stub hermes.
 
@@ -257,11 +262,15 @@ def test_the_protocol_env_reaches_the_cli(tmp_path: Path, monkeypatch: pytest.Mo
 
 # The user-level launcher, exactly what the executor unit's PATH resolves. Never a bare
 # `hermes`: a project checkout can put a profile-pinned PM launcher first on PATH.
-LIVE_HERMES = Path.home() / ".local" / "bin" / "hermes"
+# CANDYBAR_TEST_HERMES_BIN overrides the binary for hermetic independent review
+# without monkeypatching the installed launcher.
+LIVE_HERMES = Path(
+    os.environ.get("CANDYBAR_TEST_HERMES_BIN") or (Path.home() / ".local" / "bin" / "hermes")
+)
 OPERATOR_HERMES_HOME = Path.home() / ".hermes"
 LIVE = pytest.mark.skipif(
     os.environ.get("CANDYBAR_TEST_HERMES") != "1" or not LIVE_HERMES.exists(),
-    reason="set CANDYBAR_TEST_HERMES=1 with ~/.local/bin/hermes installed",
+    reason="set CANDYBAR_TEST_HERMES=1 (CANDYBAR_TEST_HERMES_BIN overrides ~/.local/bin/hermes)",
 )
 
 
@@ -341,6 +350,26 @@ def test_live_failed_attempt_carries_its_error(hermes_home: Path) -> None:
     failed = resolve_outcome(run(run_target(runner={"kind": "hermes", "profile": "default", "job_id": bad}, root="", **IDS)))
     assert not failed.success and "exited with code 3" in (failed.message or "")
     assert _executions(hermes_home, bad) == 1
+
+
+@LIVE
+@pytest.mark.xfail(
+    strict=True,
+    reason="upstream Hermes _find_attempt claim slack: an immediate paused trigger replays the recent completed attempt ID as success",
+)
+def test_live_paused_job_trigger_is_a_bounded_refusal(hermes_home: Path) -> None:
+    job = _create_external_job(hermes_home, "pause.sh", "echo once\n", "live-paused")
+    spec = {"kind": "hermes", "profile": "default", "job_id": job}
+    first = resolve_outcome(run(run_target(runner=spec, root="", **IDS)))
+    assert first.success
+    pause = subprocess.run(
+        [str(LIVE_HERMES), "-p", "default", "cron", "pause", job],
+        check=False, capture_output=True, text=True, timeout=60,
+    )
+    assert pause.returncode == 0, pause.stdout + pause.stderr
+    paused = resolve_outcome(run(run_target(runner=spec, root="", **IDS)))
+    assert not paused.success, "a paused job must not replay the recent completed attempt"
+    assert _executions(hermes_home, job) == 1
 
 
 @LIVE
