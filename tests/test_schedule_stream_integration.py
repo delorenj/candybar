@@ -58,19 +58,27 @@ from candybar.events import (
     build_candybar_failed,
     build_candybar_invoked,
     build_candybar_skipped,
+    build_candybar_updated,
     build_tick_fired,
 )
 from candybar.events.vocabulary import tick_id_for_minute
 from candybar.registry import (
     SKIP_OCCURRENCE,
+    CandybarManifest,
     TerminalInvocation,
     add_occurrence_skip,
+    insert_candybar,
     record_terminal_invocation,
     session_scope,
     uuid7,
 )
 from candybar.registry.models import Candybar
-from contract_shapes import LIST_KEYS, assert_contract_shape, assert_schedule_row
+from contract_shapes import (
+    LIST_KEYS,
+    STREAM_DEFINITION_KEYS,
+    assert_contract_shape,
+    assert_schedule_row,
+)
 from test_registry_integration import migrated_db  # noqa: F401  (fixture)
 from test_schedule_stream import View, parse_sse
 
@@ -234,7 +242,16 @@ def test_live_stream_patches_equal_refetch_and_resume_exactly(migrated_db: str, 
             assert [d["data"]["definition"]["name"] for d in definitions] == ["alpha", "bravo"]
             for d in definitions:
                 assert d["data"]["change"] == "created"
-                assert_contract_shape(d["data"]["definition"], LIST_KEYS)
+                assert_contract_shape(d["data"]["definition"], STREAM_DEFINITION_KEYS)
+                assert d["data"]["definition"]["timezone"] == "UTC"
+                assert "cost" not in d["data"]["definition"]
+            # REST definitions retain the derived cost. SSE intentionally omits it.
+            async with httpx2.AsyncClient(base_url=base) as http:
+                listed = await http.get("/candybars")
+            assert listed.status_code == 200
+            for row in listed.json():
+                assert_contract_shape(row, LIST_KEYS)
+                assert "cost" in row
 
             # Test setup outside the stream's scope: backdate the registrations
             # before the fixed clock, and store alpha's 10:25 skip (5.6 owns a
@@ -343,6 +360,60 @@ def test_live_stream_patches_equal_refetch_and_resume_exactly(migrated_db: str, 
             await watcher.until(lambda evs: evs[-1]["data"]["seq"] == hub._seq)
             seqs = [e["data"]["seq"] for e in watcher.events()[1:]]
             assert seqs == list(range(1, len(seqs) + 1))
+
+            # AD-16 event-first timezone PATCH: a real SQL row is still UTC
+            # when its updated fact reaches the isolated JetStream consumer.
+            # The windowed SSE must use the fact's New York zone before commit.
+            ny_id = uuid4()
+            async with session_scope(engine) as session:
+                await insert_candybar(
+                    session,
+                    CandybarManifest(
+                        name="ifvault-ny", schedule="40 1 * * *", entrypoint=_entrypoint(tmp_path)
+                    ),
+                    candybar_id=ny_id,
+                )
+                await session.execute(
+                    update(Candybar).where(Candybar.id == ny_id).values(created_at=datetime(2026, 10, 1, tzinfo=UTC))
+                )
+            clock[0] = datetime(2026, 11, 1, 4, tzinfo=UTC)
+            fall_window = {
+                "from": clock[0].isoformat(),
+                "to": datetime(2026, 11, 1, 9, tzinfo=UTC).isoformat(),
+            }
+            tz_client = LiveClient(base, params=fall_window)
+            await tz_client.wait_for(1)
+            await sink.publish(
+                build_candybar_updated(
+                    candybar_id=ny_id, name="ifvault-ny",
+                    changes={"timezone": "America/New_York"},
+                )
+            )
+            tz_events = await tz_client.until(
+                lambda evs: any(
+                    e["event"] == EVENT_DEFINITION_CHANGED and e["data"]["candybarId"] == str(ny_id)
+                    for e in evs
+                )
+            )
+            [tz_change] = [
+                e for e in tz_events
+                if e["event"] == EVENT_DEFINITION_CHANGED and e["data"]["candybarId"] == str(ny_id)
+            ]
+            assert_contract_shape(tz_change["data"]["definition"], STREAM_DEFINITION_KEYS)
+            assert tz_change["data"]["definition"]["timezone"] == "America/New_York"
+            assert [r["fireTime"] for r in tz_change["data"]["rows"]] == [
+                datetime(2026, 11, 1, 5, 40, tzinfo=UTC).isoformat()
+            ]  # first fold only, not 06:40Z
+            async with session_scope(engine) as session:
+                assert (await session.get(Candybar, ny_id)).timezone == "UTC"
+                await session.execute(
+                    update(Candybar).where(Candybar.id == ny_id).values(timezone="America/New_York")
+                )
+            async with httpx2.AsyncClient(base_url=base) as http:
+                response = await http.get("/schedule", params=fall_window)
+            assert response.status_code == 200, response.text
+            assert [r for r in response.json() if r["candybarId"] == str(ny_id)] == tz_change["data"]["rows"]
+            await tz_client.drop()
         finally:
             hub.close()
             server.should_exit = True
