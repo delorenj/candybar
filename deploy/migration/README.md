@@ -196,10 +196,27 @@ reports an active native scheduler for it as a problem. After decommissioning,
 delete the job's source (unit files, scripts, installers) so nothing
 re-creates it; the candybar row itself stays, disabled, for its run history.
 
+For Wave 5 (Story 7.11), the native `.timer` source files were deliberately
+deleted **after** successful Candybar verification. The four ledger `rollback:`
+commands remain historical cutover records, but their file paths no longer
+exist: neither this procedure nor `rollback by hand` below can restore those
+clocks as written. Do not run `migrate rollback` against those stale paths or
+use `migrate decommission` on their still-operating Candybars (that command
+disables the job). Diagnose the existing Candybar registration and `.service`
+first. If the owner explicitly authorizes a different native-clock recovery,
+prepare its source and exact ledger commands in a separately reviewed
+migration, coordinate disabling the Candybar before activating the other
+clock, and read back both scheduler states. During an API outage, an
+availability-first fallback cannot be certified single-clock until the
+registration is confirmed disabled and `disable_pending` clears. See the
+Wave 5 CAND-43 reconciliation in
+`../../_bmad-output/implementation-artifacts/spec-7-11-wave-5-product-pollers.md`.
+
 ### Rollback by hand (daemon AND CLI unavailable)
 
-Run the entry's `rollback` commands from this file, verbatim. Then, once the
-API is back, `candybar migrate rollback <id>` (or
+Run the entry's `rollback` commands from this file, verbatim **only if their
+sources still exist and the rollback is authorized** (see the retired Wave 5
+exception above). Then, once the API is back, `candybar migrate rollback <id>` (or
 `curl -X POST .../candybars/<candybar_id>/enabled -d '{"enabled":false}'`) and
 set the entry's `status: rolled-back` in a commit.
 
