@@ -66,3 +66,7 @@ No subagent tool was available; blind/edge/acceptance layers ran inline.
 - **Rejected:** hard `Requires=` ordering (impossible for system services from a user unit); a uvicorn metrics server (signal-handler swap); removing the jobs mount (API validation).
 - **Accepted:** the metrics endpoint binds `0.0.0.0` so the Prometheus container can reach it (single-tenant homelab).
 - **Note for 7.3+:** an `exec` runner with `argv`/`workdir` should drop the API's filesystem existence check for runner-shaped registrations; the container cannot see host paths.
+
+## CAND-34 current acceptance pass (2026-11-29; additive)
+
+The original Verification paragraph is **historical** and its inline review is not independent acceptance. The current checkout and runtime were reconciled without changing the frozen intent or redeploying. The per-criterion source/runtime map, exact gates, missing output/pair-deploy receipt, and doctor findings are in [`cand-34-current-evidence.md`](cand-34-current-evidence.md). Disposable wrapper and late schema-gate reclosure probes now live in `tests/test_executor_host_acceptance.py`; no production invocation was made. Current consecutive scheduled `deploy-smoke` API rows prove terminal success and metering but do not include expected stdout. Independent spec/quality review and a retained paired-redeploy + next-scheduled-output receipt remain outstanding; neither is replaced by the old inline review or by a fresh restart.
