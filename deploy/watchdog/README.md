@@ -10,14 +10,21 @@ Every 2 minutes `candybar-watchdog.sh` checks:
 1. `https://candybar.delo.sh/healthz` answers 200 — the whole edge path plus
    the heartbeat/dispatcher/api container.
 2. The every-minute canary candybar `watchdog-canary` (manifest in
-   `deploy/smoke/watchdog-canary/`) has a terminal invocation finished within
-   3 minutes and `result == success` — proves heartbeat → dispatcher → NATS →
-   host executor → registry → API read path end to end.
+   `deploy/smoke/watchdog-canary/`) has a latest invocation whose `startedAt`
+   is at most 180 seconds old and whose result is success or still pending.
+   A wedged pending row ages out even without `finishedAt`. Both API response
+   bodies must parse completely with the expected shape; a failed transport,
+   malformed response or missing/unparseable start time fails closed.
+   Actual scheduled terminal success is verified separately for acceptance.
+   See the Story 7.6 evidence for reconciliation with frozen "finished within
+   3 minutes" intent.
 3. `candybar-executor.service` is active — the host executor (AD-17).
 
-Paging (via `~/.local/bin/ntfy-alert`): exactly one page on the OK→FAIL
+Paging (via `~/.local/bin/ntfy-alert`): one send attempt on the OK→FAIL
 transition naming the failing checks, and one on recovery. No re-page while
 an outage persists; state lives in `~/.local/state/candybar-watchdog/`.
+A send failure is logged and still exits 0; it does not retry until another
+transition. State changes and captured sender calls are not delivery receipts.
 The script never restarts anything — page-only.
 
 Ok-stamp: on full success the script touches
@@ -37,9 +44,21 @@ Install: `deploy/watchdog/install.sh`. Remove:
 `systemctl --user disable --now candybar-watchdog.timer` and delete the
 infra-doctor probe (or it will page about the stale stamp, correctly).
 
-Simulated-outage drill: `systemctl --user stop candybar-executor.service`,
-wait for the next 2-minute boundary — exactly one page, no stamp. Restart the
-executor — one recovery page and a fresh stamp.
+A disruptive simulated-outage drill needs separate authorization. The
+historical procedure stopped `candybar-executor.service`, observed the next
+watchdog fire (one DOWN attempt, previous stamp mtime unchanged), restored
+the executor, then observed one recovery attempt and a fresh stamp. Do not
+repeat it merely to refresh evidence; capture subscriber arrival separately
+if delivery proof is required.
+
+The AD-22 source gate uses the production loader to check effective names
+in legacy `candybar.toml`, hidden `.candybar.toml` aggregates and
+`.candybars/*.candybar.toml` (including filename-inferred names), plus JSON
+registration names. Run `uv sync --frozen` before
+`bash scripts/check-watchdog-not-a-candybar.sh`; CI already syncs the pinned
+Python environment first. `rg` enumerates hidden/unignored files; scan,
+parse and loader errors fail rather than pass vacuously. Committed inert
+`.fixture` examples are materialized privately by `tests/test_watchdog_gate.py`.
 
 ## macOS: no watchdog (AD-22, W5-1)
 
