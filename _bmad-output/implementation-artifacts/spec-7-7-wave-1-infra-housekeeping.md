@@ -72,6 +72,20 @@ context: []
 
 ## Implementation Notes
 
+### CAND-39 acceptance reconciliation (2026-11-29)
+
+The original notes below describe the October delivery, not today's remaining
+work. See [the eight-AC reconciliation and exact receipts](cand-39-wave1-acceptance-evidence.md)
+for current API/native observations, weekly `cache-prune` verification, corrected
+srvls output candidates, and outstanding review/integration gates. All ten entries
+now have scheduled verification receipts; the original time-gated paragraph below
+is historical. The srvls-metrics receipt `df5c10a9` actually starts at **17:30Z**
+(API readback), not the 17:40Z stated in the original note. Rollback's native-fire
+observation remains retained evidence; October journal data is unavailable and
+no new drill was performed. No acceptance or landing is implied by this update.
+
+### Original delivery record
+
 - Foundation re-verified live before any cutover: timezone column serving (7.1), `candybar-executor.service` active (7.2), `deploy-smoke-systemd` canary succeeding with metering (7.3), ledger CLI (7.5), watchdog green (7.6).
 - Source-of-truth commits, landed BEFORE cutover: delorenj/infra `cc73838` (RETIRED notices on the 7 tracked timers, keeping `[Install]` so path-based rollback still works; gnome-shell-restart + srvls-metrics + srvls-snapshot imported to `systemd/user/`, live plain files replaced by symlinks, daemon-reload clean, timers kept firing natively until their cutover) and delorenj/srvls `5defafc` (`collect_candybar()` reads `$CANDYBAR_API_URL/candybars` in every output mode + inspect branch; README integration section repointed at infra). The srvls README pointer commit rides along with the code commit; the ledger records infra as each entry's source of truth.
 - Manifests live in `deploy/migration/manifests/<name>/candybar.toml` (the convention the concurrently-running wave 7.13 established; matches the task's "where the architecture addendum says manifests live").
