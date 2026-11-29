@@ -6,14 +6,14 @@ This is a bounded, read-only reconciliation of CAND-50 against the live host. It
 
 ## Live host verdict
 
-**Audit is not clean.** `uv run candybar doctor --repo . --live --json` exited **2** at `2026-11-29T03:58:36Z`. Repo checks pass; machine inventory is unknown because two known-owner timer violations and one external Hermes ownership question remain unresolved.
+**Audit is not clean.** `uv run candybar doctor --repo . --live --json` exited **2**. Repo checks pass; machine inventory is unknown because two timer violations have unresolved host-owner responsibility and one external Hermes ownership question remains unresolved.
 
 ### Violations — keep visible; no mutation made
 
 | identity | owner | finding | executable next action |
 |---|---|---|---|
-| `systemd:system:update-notifier-download.timer` | Canonical Ubuntu package manager | Enabled and active, absent from `deploy/scheduling-policy.json`. | Package/system owner must either add an exact owner-approved exception or retire the timer. CAND-50 worker cannot disable it. |
-| `systemd:system:update-notifier-motd.timer` | Canonical Ubuntu package manager | Enabled and active, absent from `deploy/scheduling-policy.json`. | Same owner decision as `update-notifier-download.timer`; do not treat a package default as self-approved. |
+| `systemd:system:update-notifier-download.timer` | Unresolved host owner; package provenance shows an Ubuntu `update-notifier` unit but does not identify the responsible host operator | Enabled and active, absent from `deploy/scheduling-policy.json`. | The responsible host owner must either record an exact owner-approved exception or retire/migrate the timer. CAND-50 worker cannot disable it. |
+| `systemd:system:update-notifier-motd.timer` | Unresolved host owner; package provenance shows an Ubuntu `update-notifier` unit but does not identify the responsible host operator | Enabled and active, absent from `deploy/scheduling-policy.json`. | Same host-owner decision as `update-notifier-download.timer`; do not treat a package default as self-approved. |
 
 ### Unknown — fail closed
 
@@ -23,7 +23,7 @@ This is a bounded, read-only reconciliation of CAND-50 against the live host. It
 
 ## Inventory counts
 
-Identity-only inventory snapshot: registry **81**, Hermes **11**, user timers **54**, system timers **26**, user crontabs **11**, `/etc` crontabs **3**. No credentials or runtime dumps were committed.
+Identity-only inventory snapshot at `2026-11-29T03:46:32.428133+00:00`: **229 registry rows**, **21 Hermes job rows**, **27 user timer unit rows**, **26 system timer unit rows**, and **11 crontab schedule rows** split as **1 current-user row** and **10 `/etc` rows**. No credentials or runtime dumps were committed.
 
 ## AD-22
 
