@@ -1,48 +1,28 @@
-"""CAND-47 / Wave 9 (7.15) live acceptance: Dev Journal chain + jev-rollup.
+"""Wave 9 read-only registry contract; live probes require CANDYBAR_WAVE9_LIVE=1.
 
-Read-only contract checks against the running Candybar API. These tests never
-invoke, pause, resume or edit any job; they assert the registered definitions
-still match the migration contract and that scheduled (not manual) invocations
-exist. Skipped when the API is unreachable so CI without a live registry stays
-green.
+Deterministic checks run in CI without reaching the host. Optional live checks
+compare registry definitions and terminal scheduled receipts, not report effects.
 """
 
 from __future__ import annotations
 
+import io
 import json
 import os
+import urllib.error
 import urllib.request
+from contextlib import contextmanager
+from email.message import Message
 
 import pytest
 
 API = os.environ.get("CANDYBAR_API_URL", "http://127.0.0.1:8700")
-
 EXPECTED = {
-    "dev-journal-nightly": {
-        "schedule": "0 6 * * *",
-        "runner_kind": "exec",
-        "argv": ["/home/delorenj/code/infra/scripts/dev-journal-hermes-nightly.sh"],
-    },
-    "dev-journal-ensure-nightly": {
-        "schedule": "15 6 * * *",
-        "runner_kind": "systemd",
-        "unit": "dev-journal-ensure-nightly.service",
-    },
-    "dev-journal-reconcile": {
-        "schedule": "0 * * * *",
-        "runner_kind": "systemd",
-        "unit": "dev-journal-reconcile.service",
-    },
-    "sync-daily-reports-to-s3": {
-        "schedule": "30 6 * * *",
-        "runner_kind": "systemd",
-        "unit": "sync-daily-reports-to-s3.service",
-    },
-    "jev-rollup-cadence": {
-        "schedule": "*/10 * * * *",
-        "runner_kind": "exec",
-        "argv": ["/home/delorenj/.agents/tools/jev-clairic/hermes/jev-rollup-cadence.sh"],
-    },
+    "dev-journal-nightly": ("0 6 * * *", "exec", "/home/delorenj/code/infra/scripts/dev-journal-hermes-nightly.sh"),
+    "dev-journal-ensure-nightly": ("15 6 * * *", "systemd", "dev-journal-ensure-nightly.service"),
+    "dev-journal-reconcile": ("0 * * * *", "systemd", "dev-journal-reconcile.service"),
+    "sync-daily-reports-to-s3": ("30 6 * * *", "systemd", "sync-daily-reports-to-s3.service"),
+    "jev-rollup-cadence": ("*/10 * * * *", "exec", "/home/delorenj/.agents/tools/jev-clairic/hermes/jev-rollup-cadence.sh"),
 }
 
 
@@ -51,65 +31,137 @@ def _get(path: str):
         return json.loads(resp.read().decode())
 
 
-def _candybars() -> dict[str, dict]:
-    try:
-        data = _get("/candybars")
-    except OSError:
-        pytest.skip(f"candybar API unreachable at {API}")
-    items = data if isinstance(data, list) else data.get("candybars", data.get("items", []))
-    return {c["name"]: c for c in items}
+def _registry():
+    payload = _get("/candybars")
+    if not isinstance(payload, list):
+        raise TypeError("/candybars must return a list")
+    if any(not isinstance(item, dict) or not isinstance(item.get("name"), str) for item in payload):
+        raise ValueError("/candybars has invalid entries")
+    return {c["name"]: c for c in payload}
 
 
-def _runner(candybar_id: str) -> dict:
+def _runner(candybar_id: str):
     payload = _get(f"/candybars/{candybar_id}/runner")
-    return payload.get("runner", payload)
+    if not isinstance(payload, dict) or not isinstance(payload.get("runner"), dict):
+        raise TypeError("runner response missing runner object")
+    return payload["runner"]
+
+
+def _terminal_scheduled(payload):
+    """Return finished scheduled receipts; an in-progress row is not a failure."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("invocations"), list):
+        raise TypeError("invocations response missing list")
+    return [
+        row for row in payload["invocations"]
+        if isinstance(row, dict) and row.get("trigger") == "scheduled"
+        and row.get("result") in ("success", "fail") and row.get("finishedAt")
+    ]
+
+
+def _live_registry():
+    if os.environ.get("CANDYBAR_WAVE9_LIVE") != "1":
+        pytest.skip("set CANDYBAR_WAVE9_LIVE=1 for read-only live registry probes")
+    try:
+        return _registry()
+    except urllib.error.URLError as exc:
+        # HTTPError subclasses URLError; a responding API with 403/500 is not unavailable.
+        if isinstance(exc, urllib.error.HTTPError):
+            raise
+        pytest.skip(f"registry connection unavailable at {API}: {exc}")
 
 
 @pytest.fixture(scope="module")
-def registry() -> dict[str, dict]:
-    return _candybars()
+def live_registry():
+    return _live_registry()
+
+
+def test_registry_fixture_reads_success(monkeypatch):
+    @contextmanager
+    def response(*_args, **_kwargs):
+        yield io.BytesIO(b'[{"name":"dev-journal-nightly","id":"one"}]')
+
+    monkeypatch.setattr(urllib.request, "urlopen", response)
+    assert _registry()["dev-journal-nightly"]["id"] == "one"
+
+
+@pytest.mark.parametrize("status", [403, 500])
+def test_registry_http_errors_are_not_skipped(monkeypatch, status):
+    def error(*_args, **_kwargs):
+        raise urllib.error.HTTPError(f"{API}/candybars", status, "bad response", Message(), None)
+
+    monkeypatch.setattr(urllib.request, "urlopen", error)
+    monkeypatch.setenv("CANDYBAR_WAVE9_LIVE", "1")
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        _live_registry()
+    assert exc.value.code == status
+
+
+@pytest.mark.parametrize("body", [b'{bad', b'{}', b'[{"id":"missing-name"}]'])
+def test_registry_malformed_response_fails(monkeypatch, body):
+    @contextmanager
+    def response(*_args, **_kwargs):
+        yield io.BytesIO(body)
+
+    monkeypatch.setattr(urllib.request, "urlopen", response)
+    monkeypatch.setenv("CANDYBAR_WAVE9_LIVE", "1")
+    with pytest.raises((TypeError, ValueError, json.JSONDecodeError)):
+        _live_registry()
+
+
+def test_connection_refusal_skips_only_when_live_opted_in(monkeypatch):
+    def refused(*_args, **_kwargs):
+        raise urllib.error.URLError(ConnectionRefusedError("not listening"))
+
+    monkeypatch.setattr(urllib.request, "urlopen", refused)
+    monkeypatch.setenv("CANDYBAR_WAVE9_LIVE", "1")
+    with pytest.raises(pytest.skip.Exception):
+        _live_registry()
+
+
+def test_not_opted_in_never_calls_network(monkeypatch):
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("unexpected network access")
+
+    monkeypatch.setattr(urllib.request, "urlopen", forbidden)
+    monkeypatch.delenv("CANDYBAR_WAVE9_LIVE", raising=False)
+    with pytest.raises(pytest.skip.Exception):
+        _live_registry()
+
+
+def test_terminal_scheduled_ignores_active_and_manual():
+    rows = _terminal_scheduled({"invocations": [
+        {"id": "active", "trigger": "scheduled", "result": None},
+        {"id": "manual", "trigger": "manual", "result": "success", "finishedAt": "now"},
+        {"id": "done", "trigger": "scheduled", "result": "fail", "finishedAt": "now"},
+    ]})
+    assert [row["id"] for row in rows] == ["done"]
+    assert _terminal_scheduled({"invocations": [{"trigger": "scheduled", "result": None}]}) == []
 
 
 @pytest.mark.parametrize("name", sorted(EXPECTED))
-def test_wave9_definition_matches_contract(registry, name):
-    spec = EXPECTED[name]
-    assert name in registry, f"{name} not registered"
-    c = registry[name]
-    assert c["schedule"] == spec["schedule"]
-    assert c["timezone"] == "America/New_York"
-    assert c["enabled"] is True
-    runner = _runner(c["id"])
-    assert runner["kind"] == spec["runner_kind"]
-    if spec["runner_kind"] == "exec":
-        assert runner["argv"] == spec["argv"]
-    else:
-        assert runner["unit"] == spec["unit"]
+def test_live_definition(live_registry, name):
+    schedule, kind, target = EXPECTED[name]
+    assert name in live_registry
+    row = live_registry[name]
+    assert (row["schedule"], row["timezone"], row["enabled"]) == (
+        schedule, "America/New_York", True,
+    )
+    runner = _runner(row["id"])
+    assert runner["kind"] == kind
+    assert (runner["argv"] == [target] if kind == "exec" else runner["unit"] == target)
 
 
-def test_jev_rollup_tz_and_failure_route(registry):
-    runner = _runner(registry["jev-rollup-cadence"]["id"])
-    assert runner["env"].get("TZ") == "America/New_York"
-    on_failure = " ".join(str(a) for a in runner.get("on_failure", []))
+def test_live_jev_rollup_route(live_registry):
+    runner = _runner(live_registry["jev-rollup-cadence"]["id"])
+    assert runner["env"]["TZ"] == "America/New_York"
+    on_failure = " ".join(runner["on_failure"])
     assert "telegram:7564050286" in on_failure
     assert "CANDYBAR_FAILURE_MESSAGE" in on_failure
 
 
-def test_nightly_chain_next_fire_order(registry):
-    """06:00 nightly, 06:15 ensure, 06:30 sync — the local sequence is by schedule."""
-    order = ["dev-journal-nightly", "dev-journal-ensure-nightly", "sync-daily-reports-to-s3"]
-    minutes = []
-    for name in order:
-        minute, hour = registry[name]["schedule"].split()[:2]
-        minutes.append(int(hour) * 60 + int(minute))
-    assert minutes == sorted(minutes), f"chain out of order: {minutes}"
-
-
 @pytest.mark.parametrize("name", sorted(EXPECTED))
-def test_wave9_has_scheduled_invocations(registry, name):
-    cid = registry[name]["id"]
-    inv = _get(f"/candybars/{cid}/invocations?limit=10")
-    items = inv if isinstance(inv, list) else inv.get("invocations", inv.get("items", []))
-    scheduled = [i for i in items if i.get("trigger") == "scheduled"]
-    assert scheduled, f"{name}: no scheduled invocations in last 10"
-    # Terminal results only: every recorded scheduled invocation reached a result.
-    assert all(i.get("result") in ("success", "fail") for i in scheduled)
+def test_live_has_terminal_scheduled_receipt(live_registry, name):
+    cid = live_registry[name]["id"]
+    assert _terminal_scheduled(_get(f"/candybars/{cid}/invocations?limit=10")), (
+        f"{name}: no terminal scheduled receipt in latest ten; existence alone does not prove effects"
+    )

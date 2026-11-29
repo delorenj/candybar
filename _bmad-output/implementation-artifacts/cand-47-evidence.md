@@ -38,8 +38,11 @@ API readback (2026-11-29 ~05:12 EST):
   script, `env TZ=America/New_York`, timeout 300, on_failure telegram hook.
 
 The two no-agent Hermes scripts run as `exec` (never the hermes runner).
-Next-fire sequence 06:00 → 06:15 → 06:30 local confirmed by schedules and by
-the same-day chain evidence (AC7). Recorded deviations (Persistent/misfire
+Actual read-only API `GET /schedule?from=2026-11-29T11:00:00Z&to=2026-11-29T11:31:00Z`
+returned three unskipped rows: `dev-journal-nightly` 11:00Z (06:00 EST),
+`dev-journal-ensure-nightly` 11:15Z (06:15 EST), and
+`sync-daily-reports-to-s3` 11:30Z (06:30 EST). This confirms the next-fire
+order, not dependency or report delivery. Recorded deviations (Persistent/misfire
 coalesce, ticker jitter ~19s → on-the-minute) are retained in the ledger.
 
 ## AC3 — Single-clock safety and rollback
@@ -79,11 +82,15 @@ coalesce, ticker jitter ~19s → on-the-minute) are retained in the ledger.
 - API runner readback: `env.TZ = America/New_York`, argv is the versioned
   script, `on_failure` = `hermes send --to telegram:7564050286 --subject
   "[candybar] jev-rollup-cadence failed" -- "$CANDYBAR_FAILURE_MESSAGE"`.
-- New `tests/test_wave9_reporting_acceptance.py::test_jev_rollup_tz_and_failure_route`
-  asserts all three against the live API (skipped when unreachable).
-- Operation: 4852/4853 scheduled invocations succeed; latest fires (05:00,
-  05:10 EST 2026-11-29) success. The single recorded failure is the historical
-  644-mode first manual run. No live fault injected; no test notification sent.
+- Deterministic tests cover live-response parsing, HTTP 403/500, malformed
+  JSON/schema and running scheduled invocations without connecting to a host.
+  Read-only live checks (including jev-rollup route) require explicit
+  `CANDYBAR_WAVE9_LIVE=1`; connection refusal skips, HTTP/malformed fails.
+- Operation: API readback reported 4853 invoked, 4852 succeeded, one failed;
+  latest fires (05:00, 05:10 EST 2026-11-29) success. The historical 644-mode
+  first manual run is recorded in the ledger; this readback alone does not join
+  that particular failure to its invocation. No live fault injected or test
+  notification sent.
 
 ## AC6 — Reporting inventory verified
 
@@ -99,32 +106,49 @@ coalesce, ticker jitter ~19s → on-the-minute) are retained in the ledger.
   (candybar-managed by dev-journal-nightly / jev-rollup-cadence / …)` — not
   ticker-owned.
 
-## AC7 — Scheduled execution and effects
+## AC7 — BLOCKED: scheduled execution and effects
 
 - Original first scheduled terminal results are joined to ledger history (AC1
-  table; invocation ids in the ledger `verification` blocks).
-- Current same-day chain (last fully successful day, Thu 2026-11-26):
-  06:00 nightly success (4m07s), 06:15 ensure-nightly success, 06:30
-  sync-daily-reports-to-s3 success — all `trigger=scheduled`.
-- `sync-daily-reports-to-s3`: 34/34 scheduled runs success, incl. 11-27/11-28.
-- `dev-journal-reconcile`: steady-state scheduled exit=3, matching the
-  documented pre-existing invalid-date failure (`native_failing: true`,
-  deviation recorded since 2026-09-24). Parity holds; not a new failure.
-- **Current operational failure (out of scope to fix, recorded honestly):**
-  `dev-journal-nightly` failed exit=1 on 2026-11-27 and 2026-11-28 after 13
-  consecutive successful days (11-14 → 11-26). Cause per the published
-  generation record: required report section `dev-activity` did not run —
-  the collector cannot reach the Candystore events API
-  (`http://127.0.0.1:8683/events…`, "Remote end closed connection") for two
-  days running. `dev-journal-ensure-nightly` exit=3 on the same mornings is
-  the downstream recovery pass reporting the same unpublished/invalid report.
-  This is an upstream data-source outage in the report content, not a
-  scheduling or migration defect: candybar fired both jobs on schedule and
-  recorded terminal failures. Owner for the repair: Candystore service
-  (port 8683 on big-chungus) / delonet-daily-report dev-activity collector;
-  explicitly out of CAND-47 scope ("changing reporting content"; "fixing
-  reconcile's pre-existing invalid-date failure").
-- Nothing was manually invoked; all evidence above is scheduled-fire history.
+  table; invocation IDs in ledger `verification` blocks). This is historical,
+  not proof of current report effects.
+- One same-day scheduled chain, **2026-11-26 for report date 2026-11-25**,
+  from API `/candybars/{id}/invocations?limit=10`:
+  `dev-journal-nightly` 11:00:00Z/06:00 EST success exit=0,
+  ID `a7b0f18e-f7d0-5caa-bc64-811e6304f430`;
+  `dev-journal-ensure-nightly` 11:15:00Z/06:15 EST success exit=0,
+  ID `e0e893ca-972b-5f20-8422-276bf78b7e9c`;
+  `sync-daily-reports-to-s3` 11:30:00Z/06:30 EST success exit=0,
+  ID `d692db11-5af9-519b-b16c-a18f34dbdca4`. These are terminal
+  invocation receipts, **not** proof that all desired effects occurred.
+- The date-keyed local report marker
+  `archive/2026/11/2026-11-25/current.json` points to generation
+  `764b9e7b835746c2aefb12b4c112ae44`; its generation `report.json`
+  declares report date `2026-11-25`. The matching date's
+  `artifacts/2026-11-25/deliveries.json` has `ok=true` vault, Slack and S3
+  receipts for that same generation. These date/generation joins are available
+  effects evidence; **the per-invocation-to-generation linkage was not
+  verified**, nor was an independent remote S3 object readback. Treat complete
+  AC7 effect attribution as blocked, not passed.
+- `sync-daily-reports-to-s3`: API summarized 34/34 invocations successful;
+  11-27 and 11-28 scheduled receipts succeeded. Exit 0 is not remote object
+  verification.
+- `dev-journal-reconcile`: scheduled exit=3 matches historical ledger
+  invalid-legacy-date parity, but **current stderr/date signature was not
+  inspected**. `native_failing: true` alone is insufficient to pass a current
+  failure as identical; retain this as an unverified current-parity gap.
+- **Current report blocker:** nightly exit=1 on 11-27 and 11-28, and
+  ensure-nightly exit=3 on both mornings. Published report records identify
+  required `dev-activity` collection failure during **deep pagination** of
+  the Candystore `/events` endpoint at offsets 35000/33000 respectively:
+  "Remote end closed connection without response". This does *not* establish
+  a whole-service outage; earlier pages may have succeeded. Candybar dispatched
+  on schedule but a valid report was not produced. Owner: Candystore events
+  deep-pagination path and delonet-daily-report dev-activity collector. Repair
+  of reporting content is outside CAND-47; do not manually rerun generators.
+- No manual job invocation in this reconciliation. After owner repair,
+  read the next natural scheduled history and generation/distribution/mirror
+  receipts, join them by date and generation, and verify current reconcile
+  exit-3 signature separately before accepting AC7.
 
 ## AC8 — Reviewable evidence and checks
 
@@ -133,17 +157,34 @@ coalesce, ticker jitter ~19s → on-the-minute) are retained in the ledger.
   Verification note; frozen intent block untouched).
 - Ledger: no mismatch found; no ledger edit needed (shared-ledger changes
   coordinated with CAND-50).
-- New test: `tests/test_wave9_reporting_acceptance.py` — 12 passed, ruff clean.
-  Live-API contract for all five definitions, jev-rollup TZ/failure route,
-  chain ordering, scheduled-invocation terminal results.
-- `uv run ruff check .`: clean (worktree).
-- `uv run pytest -q --ignore=tests/integration` (worktree = clean main +
-  this branch's files): 2357+ passed; **9 pre-existing failures on main
-  @ 7f618e8, none from this branch**:
-  - 6× `tests/test_cand50_repairs.py` — CAND-50 in-flight scope.
-  - 2× `tests/test_context_sync.py`, 1× `test_watch_context_uses_native_watcher`
-    — watcher/context-sync territory (CAND-51/CAND-53).
-  - 1× `tests/test_scheduling_policy.py::test_rolled_back_native_clock_exact_exception_only`.
+- New test: `tests/test_wave9_reporting_acceptance.py` — deterministic
+  HTTP/schema/active-invocation checks by default; read-only API checks only
+  with `CANDYBAR_WAVE9_LIVE=1`. A terminal scheduled receipt is not an
+  effects assertion.
+- `uv run ruff check tests/test_wave9_reporting_acceptance.py`: targeted
+  lint; repo-wide ruff was **not clean** on main or this branch (102 existing
+  findings reported, not enumerated here).
+- Initial pytest attempt with `-x` stopped at the first unrelated
+  `test_cand50_repairs.py` failure after **416 passed, 1 failed** (exit status
+  of pytest was masked by the shell output pipe, so do not treat as full-suite
+  status). A later run deselecting that case reported **2357 passed, 89
+  skipped, 9 failed, 1 deselected**; the listed failures from a separate
+  grep run total **10**, not nine (6× `test_cand50_repairs.py`, 3×
+  `test_context_sync.py`, 1× `test_scheduling_policy.py`). These runs were
+  not retained as untruncated full logs, and initial pipe-exit masking means
+  **full-suite baseline attribution is incomplete**, not a verified pass.
+  Focused Wave 9 and migration/runner checks below are the repeatable gate.
+- Focused current gate (2026-11-29):
+  `uv run pytest -q tests/test_wave9_reporting_acceptance.py
+  tests/test_migrate_ledger_native.py tests/test_migrate_ops.py
+  tests/test_exec_runner.py tests/test_systemd_runner.py
+  tests/test_hermes_runner.py tests/test_runner_integration.py
+  tests/test_executor_runner_dispatch.py` → **exit 0, 200 passed,
+  25 skipped**. `CANDYBAR_WAVE9_LIVE=1 uv run pytest -q
+  tests/test_wave9_reporting_acceptance.py` → **exit 0, 20 passed**;
+  read-only live tests prove definitions and terminal scheduled receipt
+  existence only, not report/distribution effects. `uv run ruff check
+  tests/test_wave9_reporting_acceptance.py` → **exit 0, All checks passed**.
 - Skillex suite (read-only run): 502 tests, 1 failure —
   `test_host_overlay.Delivery.test_no_host_owned_literals_in_the_module`
   ('DeLoSecrets' literal in `deliver.py` docstring), introduced after the
@@ -162,9 +203,26 @@ coalesce, ticker jitter ~19s → on-the-minute) are retained in the ledger.
 
 ## Not done / blockers
 
-- The 11-27/11-28 nightly exit=1 needs the Candystore events API repaired by
-  its owner; the next natural 06:00 fire will show recovery in
-  `candybar history dev-journal-nightly` once the data source is back.
-- Pre-existing main-branch test failures above are owned by CAND-50/51/53;
-  not widened into this branch.
-- Independent review still required before landing (parent routes).
+- The 11-27/11-28 nightly exit=1 needs investigation/repair of deep
+  pagination on Candystore `/events` at offsets 35000/33000 (Candystore and
+  delonet-daily-report dev-activity collector owners); do not call the entire
+  service down. Observe the next natural scheduled 06:00/06:15/06:30 chain,
+  join its effects and inspect reconcile failure signature before AC7 passes.
+- Earlier broad-suite attempts are incomplete/unreliable as a gate; targeted
+  repeatable checks and exact exits are recorded below. The unrelated failure
+  families belong to CAND-50/51/53; no code touched there.
+- Independent re-review of this repaired candidate still required before landing.
+
+## Independent review and repair of candidate `0c15035`
+
+Review findings: (1) AC7 was incorrectly called passing on invocation success
+without effect joins or current healthy generation; (2) a deep-pagination
+connection close was overstated as whole Candystore outage; (3) 9-failure
+summary disagreed with ten named failures and an output pipe masked exit
+status; (4) live probes skipped HTTP 403/500 because `HTTPError` subclasses
+`OSError`, and the suite had no deterministic API contract cases; (5) the
+next-fire claim had no API readback. This revision makes AC7 blocked, records
+exact 11-26 invocation IDs plus available date/generation receipts with limits,
+adds actual `/schedule` next-fire rows, scopes live checks to explicit opt-in,
+and uses deterministic 403/500, malformed-response and active-run tests. No
+independent second review yet; this is a checkpoint for the parent to route.
