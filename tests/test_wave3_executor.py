@@ -118,4 +118,3 @@ def test_transition_dispatch_reaches_one_terminal_systemd_execution(
     assert f'CANDYBAR_TICK_ID="{invoke.data.tick_id}"' in stub.state["env_at_start"]
     assert f'CANDYBAR_ID="{entry.id}"' in stub.state["env_at_start"]
     assert 'CANDYBAR_TRIGGER="scheduled"' in stub.state["env_at_start"]
-
