@@ -58,7 +58,37 @@ else:
 '''
 
 MUTATIONS = ('enable', 'start', 'restart', 'try-restart', 'reload-or-restart',
-             'preset', 'add-wants', 'add-requires', 'link')
+             'preset', 'add-wants', 'add-requires', 'link', 'reload-or-try-restart',
+             'reenable', 'preset-all', 'isolate')
+MANAGERS = ('systemctl', 'loginctl', 'systemd-run', 'busctl')
+CONTROL_STYLES = (('systemctl', False), ('systemctl', True),
+                  ('/usr/bin/systemctl', True), ('/bin/systemctl', True))
+
+
+def assert_manager_calls(recorded: list[list[str]], units: list[str]) -> None:
+    """Fail closed on manager argv, including a denied command swallowed by shell."""
+    assert recorded and all(c and all(isinstance(a, str) for a in c) for c in recorded)
+    timers = {u for u in units if u.endswith('.timer')}
+    if 'activity-report@.timer' in timers:
+        timers = {'activity-report@james-brennan.timer'}
+    manager = []
+    for call in recorded:
+        name, *args = call
+        if Path(name).name == 'loginctl':
+            assert args == ['show-user', 'private', '--property=Linger'], call
+        elif Path(name).name in MANAGERS:
+            assert Path(name).name == 'systemctl', call
+            assert args[:1] == ['--user'], call
+            args = args[1:]
+            allowed = args == ['daemon-reload']
+            allowed |= any(args == ['is-enabled', '--quiet', t] for t in timers)
+            allowed |= any(args == ['list-timers', t, '--no-pager', *extra]
+                           for t in timers for extra in ([], ['--all']))
+            assert allowed, call
+            manager.append(args)
+        else:
+            assert name in ('op', 'curl', 'docker', 'python3', 'payload'), call
+    assert manager and manager[0] == ['daemon-reload'], recorded
 
 
 def blob(repo: Path, revision: str, path: str) -> bytes:
@@ -72,11 +102,21 @@ def copy_blob(repo: Path, revision: str, path: str, target: Path) -> None:
 
 
 def sandbox(root: Path, argv: list[str], *, cwd: str = '/probe') -> subprocess.CompletedProcess:
-    # No host home, runtime sockets, /etc credentials, or network. Absolute
-    # systemctl/docker/secret paths cannot reach a host service either.
+    # Mount recorders over installed manager binaries too: a PATH-only fake
+    # misses absolute calls whose failure the copied installer can swallow.
+    # /bin aliases /usr/bin here; resolve host aliases only to mount targets.
+    overlays = []
+    for name in MANAGERS:
+        targets = {Path('/usr/bin') / name}
+        targets.update(p.resolve() for base in ('/usr/bin', '/usr/sbin', '/bin', '/sbin')
+                       if (p := Path(base) / name).exists())
+        for target in sorted(targets):
+            overlays += ['--ro-bind', str(root / 'bin' / name), str(target)]
     command = ['bwrap', '--unshare-all', '--die-with-parent', '--new-session',
                '--ro-bind', '/usr', '/usr', '--symlink', 'usr/bin', '/bin',
+               '--symlink', 'usr/sbin', '/sbin',
                '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
+               *overlays,
                '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/run',
                '--bind', str(root), '/probe', '--chdir', cwd, '--clearenv',
                '--setenv', 'HOME', '/probe/home', '--setenv', 'USER', 'private',
@@ -89,7 +129,7 @@ def sandbox(root: Path, argv: list[str], *, cwd: str = '/probe') -> subprocess.C
 def prepare(root: Path) -> None:
     (root / 'bin').mkdir(parents=True)
     (root / 'home/.local/bin').mkdir(parents=True)
-    for name in ('systemctl', 'loginctl', 'op', 'curl', 'docker', 'python3', 'payload'):
+    for name in (*MANAGERS, 'op', 'curl', 'docker', 'python3', 'payload'):
         path = root / 'bin' / name
         path.write_text(CONTROL)
         path.chmod(0o755)
@@ -102,18 +142,15 @@ def calls(root: Path) -> list[list[str]]:
 
 def assert_safe(root: Path, result: subprocess.CompletedProcess, units: list[str]) -> None:
     recorded = calls(root)
-    manager = [c[2:] if c[1:2] == ['--user'] else c[1:]
-               for c in recorded if c[0] == 'systemctl']
     assert result.returncode == 0, (result.returncode, result.stdout, result.stderr, recorded)
-    assert manager and manager[0] == ['daemon-reload'], recorded
-    assert all(c and c[0] in ('daemon-reload', 'is-enabled', 'list-timers') for c in manager), recorded
+    assert_manager_calls(recorded, units)
     for unit in units:
         assert (root / 'home/.config/systemd/user' / unit).is_file(), unit
 
 
 def installer(root: Path, repo: Path, revision: str, script: str,
               files: list[str], units: list[str], *, dashboard: bool = False,
-              mutation: str | None = None) -> dict:
+              mutation: str | None = None, manager: str = 'systemctl', swallowed: bool = False) -> dict:
     prepare(root)
     dest = root / 'home/code/james-brennan' if 'james-brennan' in str(repo) else root / 'repo'
     for file in [script, *files]:
@@ -125,7 +162,8 @@ def installer(root: Path, repo: Path, revision: str, script: str,
         payload.chmod(0o755)
     if mutation:
         with (dest / script).open('a') as handle:
-            handle.write(f'\nsystemctl --user {mutation} --now {units[-1]}\n')
+            handle.write(f'\n{manager} --user {mutation} --now {units[-1]}'
+                         + (' || true' if swallowed else '') + '\n')
     argv = ['/bin/bash', '/probe/' + str((dest / script).relative_to(root))]
     result = sandbox(root, argv)
     if mutation:
@@ -135,7 +173,9 @@ def installer(root: Path, repo: Path, revision: str, script: str,
         try:
             assert_safe(root, result, units)
         except AssertionError:
-            return {'mutation': mutation, 'rejected': True, 'exit': result.returncode}
+            return {'mutation': mutation, 'manager': manager, 'swallowed': swallowed,
+                    'rejected': True, 'exit': result.returncode,
+                    'calls': [c for c in calls(root) if c[0] in MANAGERS], 'units': units}
         raise AssertionError(f'anti-resurrection gate accepted {mutation}')
     assert_safe(root, result, units)
     return {'script': script, 'revision': revision, 'exit': result.returncode,
@@ -166,13 +206,17 @@ def activity(root: Path, skills: Path, revision: str, james: Path, james_revisio
     dropin = root / 'home/.config/systemd/user/activity-report@james-brennan.timer.d/schedule.conf'
     assert dropin.read_text() == '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:30:00 America/New_York\n'
     return {'script': 'activity-report install-timer', 'revision': revision, 'exit': result.returncode,
-            'calls': calls(root), 'stdout': result.stdout, 'dry_preserved': True}
+            'units': ['activity-report@.service', 'activity-report@.timer'],
+            'calls': calls(root), 'stdout': result.stdout, 'dry_preserved': True,
+            'schedule_conf': dropin.read_text(), 'dry_conf': dry.read_text()}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     for flag in ('james', 'docker', 'zsh', 'skills', 'out'):
         parser.add_argument('--' + flag, type=Path, required=True)
+    for owner in ('james', 'docker', 'zsh', 'skills'):
+        parser.add_argument('--' + owner + '-revision', default='HEAD')
     args = parser.parse_args()
     if not shutil.which('bwrap'):
         raise SystemExit('bwrap required; do not fall back to live execution')
@@ -182,7 +226,8 @@ def main() -> None:
     if args.out.exists():
         raise SystemExit('refusing an existing output tree')
     args.out.mkdir(parents=True, exist_ok=False)
-    revisions = {name: subprocess.run(['git', '-C', str(getattr(args, name)), 'rev-parse', 'HEAD'],
+    revisions = {name: subprocess.run(['git', '-C', str(getattr(args, name)), 'rev-parse',
+                                     getattr(args, name + '_revision') + '^{commit}'],
                                     capture_output=True, text=True, check=True, timeout=20).stdout.strip()
                  for name in ('james', 'docker', 'zsh', 'skills')}
     cases = [
@@ -219,9 +264,10 @@ def main() -> None:
     assert deleted.returncode != 0
     controls = []
     for mutation in MUTATIONS:
-        name, repo, revision, script, files, units, dashboard = cases[2]
-        controls.append(installer(args.out / ('control-' + mutation), repo, revision, script, files, units,
-                                  dashboard=dashboard, mutation=mutation))
+        for index, (manager, swallowed) in enumerate(CONTROL_STYLES):
+            name, repo, revision, script, files, units, dashboard = cases[2]
+            controls.append(installer(args.out / f'control-{mutation}-{index}', repo, revision, script, files, units,
+                                      dashboard=dashboard, mutation=mutation, manager=manager, swallowed=swallowed))
     receipt = {'kind': 'isolated-installer-flow-not-live-effects', 'revisions': revisions,
                'billing_current_installer_absent': True, 'results': results, 'negative_controls': controls}
     (args.out / 'receipt.json').write_text(json.dumps(receipt, indent=2))

@@ -1298,6 +1298,10 @@
         "script": "activity-report install-timer",
         "revision": "0dcddda88004f4aa20964688442612ea22614797",
         "exit": 0,
+        "units": [
+          "activity-report@.service",
+          "activity-report@.timer"
+        ],
         "calls": [
           [
             "systemctl",
@@ -1320,54 +1324,1675 @@
           ]
         ],
         "stdout": "{\n  \"timer\": \"activity-report@james-brennan.timer\",\n  \"units_written\": [\n    \"activity-report@.service\",\n    \"activity-report@.timer\"\n  ],\n  \"dropin\": \"/probe/home/.config/systemd/user/activity-report@james-brennan.timer.d/schedule.conf\",\n  \"dropin_written\": true,\n  \"schedule\": \"*-*-* 03:30:00 America/New_York\",\n  \"scheduler\": \"candybar\",\n  \"linger\": true,\n  \"list_timers\": \"\"\n}\n",
-        "dry_preserved": true
+        "dry_preserved": true,
+        "schedule_conf": "[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:30:00 America/New_York\n",
+        "dry_conf": "[Service]\nEnvironment=ACTIVITY_REPORT_DRY=1\n"
       }
     ],
     "negative_controls": [
       {
         "mutation": "enable",
+        "manager": "systemctl",
+        "swallowed": false,
         "rejected": true,
-        "exit": 97
+        "exit": 97,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "enable",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "enable",
+        "manager": "systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "enable",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "enable",
+        "manager": "/usr/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "enable",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "enable",
+        "manager": "/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "enable",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
       },
       {
         "mutation": "start",
+        "manager": "systemctl",
+        "swallowed": false,
         "rejected": true,
-        "exit": 97
+        "exit": 97,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "start",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "start",
+        "manager": "systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "start",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "start",
+        "manager": "/usr/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "start",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "start",
+        "manager": "/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "start",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
       },
       {
         "mutation": "restart",
+        "manager": "systemctl",
+        "swallowed": false,
         "rejected": true,
-        "exit": 97
+        "exit": 97,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "restart",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "restart",
+        "manager": "systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "restart",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "restart",
+        "manager": "/usr/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "restart",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "restart",
+        "manager": "/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "restart",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
       },
       {
         "mutation": "try-restart",
+        "manager": "systemctl",
+        "swallowed": false,
         "rejected": true,
-        "exit": 97
+        "exit": 97,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "try-restart",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "try-restart",
+        "manager": "systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "try-restart",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "try-restart",
+        "manager": "/usr/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "try-restart",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "try-restart",
+        "manager": "/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "try-restart",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
       },
       {
         "mutation": "reload-or-restart",
+        "manager": "systemctl",
+        "swallowed": false,
         "rejected": true,
-        "exit": 97
+        "exit": 97,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "reload-or-restart",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "reload-or-restart",
+        "manager": "systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "reload-or-restart",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "reload-or-restart",
+        "manager": "/usr/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "reload-or-restart",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "reload-or-restart",
+        "manager": "/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "reload-or-restart",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
       },
       {
         "mutation": "preset",
+        "manager": "systemctl",
+        "swallowed": false,
         "rejected": true,
-        "exit": 97
+        "exit": 97,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "preset",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "preset",
+        "manager": "systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "preset",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "preset",
+        "manager": "/usr/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "preset",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "preset",
+        "manager": "/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "preset",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
       },
       {
         "mutation": "add-wants",
+        "manager": "systemctl",
+        "swallowed": false,
         "rejected": true,
-        "exit": 97
+        "exit": 97,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "add-wants",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "add-wants",
+        "manager": "systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "add-wants",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "add-wants",
+        "manager": "/usr/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "add-wants",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "add-wants",
+        "manager": "/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "add-wants",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
       },
       {
         "mutation": "add-requires",
+        "manager": "systemctl",
+        "swallowed": false,
         "rejected": true,
-        "exit": 97
+        "exit": 97,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "add-requires",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "add-requires",
+        "manager": "systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "add-requires",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "add-requires",
+        "manager": "/usr/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "add-requires",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "add-requires",
+        "manager": "/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "add-requires",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
       },
       {
         "mutation": "link",
+        "manager": "systemctl",
+        "swallowed": false,
         "rejected": true,
-        "exit": 97
+        "exit": 97,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "link",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "link",
+        "manager": "systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "link",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "link",
+        "manager": "/usr/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "link",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "link",
+        "manager": "/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "link",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "reload-or-try-restart",
+        "manager": "systemctl",
+        "swallowed": false,
+        "rejected": true,
+        "exit": 97,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "reload-or-try-restart",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "reload-or-try-restart",
+        "manager": "systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "reload-or-try-restart",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "reload-or-try-restart",
+        "manager": "/usr/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "reload-or-try-restart",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "reload-or-try-restart",
+        "manager": "/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "reload-or-try-restart",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "reenable",
+        "manager": "systemctl",
+        "swallowed": false,
+        "rejected": true,
+        "exit": 97,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "reenable",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "reenable",
+        "manager": "systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "reenable",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "reenable",
+        "manager": "/usr/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "reenable",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "reenable",
+        "manager": "/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "reenable",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "preset-all",
+        "manager": "systemctl",
+        "swallowed": false,
+        "rejected": true,
+        "exit": 97,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "preset-all",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "preset-all",
+        "manager": "systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "preset-all",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "preset-all",
+        "manager": "/usr/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "preset-all",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "preset-all",
+        "manager": "/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "preset-all",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "isolate",
+        "manager": "systemctl",
+        "swallowed": false,
+        "rejected": true,
+        "exit": 97,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "isolate",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "isolate",
+        "manager": "systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "isolate",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "isolate",
+        "manager": "/usr/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "isolate",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
+      },
+      {
+        "mutation": "isolate",
+        "manager": "/bin/systemctl",
+        "swallowed": true,
+        "rejected": true,
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "isolate",
+            "--now",
+            "ipm-internal-dashboard.timer"
+          ]
+        ],
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ]
       }
     ]
   },
@@ -1460,7 +3085,8 @@
         "tests/test_systemd_runner.py",
         "tests/test_api_timezone.py",
         "tests/test_wave8_acceptance.py"
-      ]
+      ],
+      "revision": "601f4aba72aaf271c9a431ae598ece250b752e0a"
     },
     "full_baseline": {
       "exit": 1,
@@ -1472,15 +3098,18 @@
       "exit": 1,
       "passed": 2363,
       "failed": 10,
-      "skipped": 89
+      "skipped": 89,
+      "revision": "601f4aba72aaf271c9a431ae598ece250b752e0a"
     },
     "ruff_full": {
       "exit": 1,
       "findings": 102,
-      "baseline_identical": true
+      "baseline_identical": true,
+      "revision": "601f4aba72aaf271c9a431ae598ece250b752e0a"
     },
     "ruff_owned": {
-      "exit": 0
+      "exit": 0,
+      "revision": "601f4aba72aaf271c9a431ae598ece250b752e0a"
     },
     "activity_owner": {
       "exit": 0,
@@ -1500,8 +3129,20 @@
       "exit": 0,
       "passed": 6
     },
-    "independent_spec_review": "pending parent",
-    "independent_quality_review": "pending parent"
+    "independent_spec_review": "sa-0-fdbab66f found R1/R2; parent re-review required after repair",
+    "independent_quality_review": "sa-0-fdbab66f found R1/R2; parent re-review required after repair",
+    "review_repair": {
+      "replaces": "601f4aba72aaf271c9a431ae598ece250b752e0a harness sensitivity, not the live snapshot",
+      "focused": {"exit": 0, "passed": 367, "skipped": 7, "seconds": 39.40},
+      "wave8_tests_in_focused": 232,
+      "ruff_owned": {"exit": 0},
+      "installer_flow": {"exit": 0, "passed": 7, "activation_controls_rejected": 52},
+      "reviewer_individual_corruptions": {"rejected": 5},
+      "combined_positive_pytest_control": {"exit": 1, "expected_assertion_failure": true},
+      "swallowed_restart_controls": {"path": "rejected with shell exit 0", "absolute": "rejected with shell exit 0"},
+      "full_suite_ruff_doctor_owner_suites_rerun": false,
+      "independent_rereview": "pending parent"
+    }
   },
   "publication": [
     {

@@ -314,15 +314,12 @@ unit copies run; Cloudflare/AWS/op/docker/payload/manager calls are **recording
 fakes**, not live infrastructure proof. Output must be a fresh tree under profile
 TMPDIR. It never silently falls back to host execution if bwrap is unavailable.
 
-All seven paths exited 0: daily, nightly (suite+fix), internal-dashboard,
-historical billing at e4bfb2d, IPM, Dropbox, and the **real copied** activity-report
-CLI/config loader/install-timer. Current billing installer absence was asserted.
-Private unit installation completed; no activation verb was recorded; activity
-schedule.conf is 03:30 NY and dry.conf survived. Nine negative-control copies
-append enable/start/restart/try-restart/reload-or-restart/preset/add-wants/
-add-requires/link calls to the real dashboard installer; each was recorded,
-denied (97) and rejected by the unchanged anti-resurrection gate. No claim that
-this models actual systemd activation or Cloudflare behavior.
+The initial `601f4ab` run had seven paths exit 0 and nine PATH-only negative
+controls rejected. Independent review found that this did **not** cover swallowed
+absolute manager calls; those results are historical, not the repaired guard's
+acceptance. The review repair below supersedes the initial installer receipt and
+six-test sensitivity claim. No host-write escape was found; namespace isolation
+was independently corroborated.
 
 Reproduce (fresh output path required):
 
@@ -330,12 +327,17 @@ Reproduce (fresh output path required):
 uv run python scripts/probes/wave8_installers.py \
   --james /home/delorenj/code/james-brennan --docker /home/delorenj/docker \
   --zsh /home/delorenj/.config/zshyzsh --skills /home/delorenj/code/skillex/all-skills \
+  --james-revision 8406417f2626afbb334a254798ca31ab9bd680b4 \
+  --docker-revision 51de44dc32f17c7ede9e0ef8b5f09f2af2ef1013 \
+  --zsh-revision 5b14f145211601984e0d64278c5083d9d6bf40d4 \
+  --skills-revision 0dcddda88004f4aa20964688442612ea22614797 \
   --out "$TMPDIR/cand46-installers-review"
-uv run pytest -q tests/test_wave8_acceptance.py
+heavy uv run pytest -q tests/test_wave8_acceptance.py --basetemp "$TMPDIR/cand46-review-pytest"
 uv run ruff check tests/test_wave8_acceptance.py scripts/probes/wave8_installers.py
 ```
 
-Real check outcomes (logs and `.exit` files in profile scratch `cand46/`):
+Real initial `601f4ab` check outcomes (logs and `.exit` files in profile scratch
+`cand46/`; invalidated focused/owned checks are superseded below):
 
 - New receipt/manifest/DST/effect/cause regressions: **6 passed**. Negative
   controls delete effect excerpts, alter first UUID and replace same-exit stderr;
@@ -379,7 +381,7 @@ Real check outcomes (logs and `.exit` files in profile scratch `cand46/`):
 | 2 | PARTIAL | Operating five definitions/next times and nightly order pass; historical metrics→dashboard successes and real DST helper pass. No current metrics chain exists because metrics is archived. Do not resume it for evidence; explain approved archive when recovered. |
 | 3 | PASS, historical limit | All eight native clocks off, billing decommissioned, rollback instance/path distinctions preserved. Creation/enabling facts plus historical CLI record retained; distinct October native-disable journal unavailable. No new transition or rollback executed. |
 | 4 | PASS | Pushed historical owning commits are remote-main ancestors; tracked homes and extracted monitoring ownership verified. No duplicated payloads or recreated worktree. |
-| 5 | PASS, isolated only | Seven installer paths exercised with real copied flow/unit writes and deny-recorders; nine mutation controls reject activation, versioned activity config/pin checked. No live re-install claim. |
+| 5 | PASS, isolated only; re-review pending | Seven installer paths exercised with real copied flow/unit writes and deny-recorders; 52 mutation controls reject activation including swallowed absolute manager calls. Versioned activity config/pin checked. No live re-install claim. |
 | 6 | PARTIAL | Installed retained service bytes/drop-ins and today's two dry audiences pass. Historical manual exit 2 reconciled with scheduled success. Independent original native causal receipt unavailable; latest Dropbox exit 2 is demonstrably NOT original cause parity. James/IPM + zshyzsh/DeLoDocs owners own causal evidence/repair, not this wave's scheduler. |
 | 7 | PASS for operating five; archived limits explicit | All eight historical terminal joins pass; current five have bounded effect evidence. Nightly green branch correctly makes no fix handoff; no new failure/send induced. Archived metrics/Dropbox stale failures are not current success. Billing historical success + retirement only. |
 | 8 | PENDING / non-green baseline disclosed | Owned evidence/tests implemented, required tests and doctor actually run with known failures/unknown retained. Independent spec and quality review must be obtained by parent on the pushed candidate before any main landing. |
@@ -389,3 +391,104 @@ for independent spec and quality review, recover missing owner/causal provenance
 rather than recreate October evidence, and route any actual payload remediation
 to its owning repo. Policy findings belong to CAND-50/infra and the Earshot owner;
 no changes to shared ledger or policy were necessary here.
+
+### Independent review R1/R2 repair checkpoint (2026-11-29)
+
+Reviewer `sa-0-fdbab66f` independently corroborated the retained facts but rejected
+`601f4aba72aaf271c9a431ae598ece250b752e0a`'s harness sensitivity. Both defects were
+reproduced before repair on this same branch/worktree:
+
+- **R1:** each of the reviewer's five corruptions independently passed the positive
+  receipt test: deleting all effect windows, replacing five latest rows with the
+  archived metrics fail/1, injecting restart calls, and emptying cutover/source
+  sections. The combined corruption was therefore not protected by six green tests.
+- **R2:** copied dashboard installer plus `/usr/bin/systemctl --user restart
+  ipm-internal-dashboard.timer || true` exited 0 and passed the gate. The namespace
+  prevented a host write, but the real sandbox systemctl's failed bus connection
+  was unrecorded and swallowed. PATH-only restart was correctly rejected.
+
+The neighbouring abstraction is **complete Wave 8 evidence joins and manager-call
+observation** (`belsky-doctrine`), not a new migration framework. Repairs touch only
+this appended spec, the retained receipt, `tests/test_wave8_acceptance.py` and
+`scripts/probes/wave8_installers.py`:
+
+- One positive receipt validator now requires exact cardinality and unique
+  membership for all eight jobs/cutovers, seven installed service identities plus
+  both activity drop-ins, seven installer paths and every negative control.
+  Missing, duplicate and substituted rows cannot disappear through empty loops or
+  dictionary deduplication. Each service requires its exact path/revision/captured
+  digest, not merely two equal mutable hashes. Drop-in path/text/digest all match.
+- First and latest invocations join definition name/UUID and runner to the ledger;
+  scheduled trigger, valid cron tick, idempotency key, bounded start/terminal times,
+  terminal result/exit and captured latest UUID are required. Each effect window
+  must equal that invocation's start/finish. The operating five require success/0,
+  latest scheduled tick at the snapshot, nonempty intended-effect excerpt and exact
+  next fire. Activity's embedded journal timestamps must fall inside its window.
+  Archived metrics/Dropbox remain fail/1 and fail/2; billing remains disabled.
+- Every cutover requires the exact captured created/enabled fact IDs, candybar
+  identity, schedule/zone, disabled-before-enabled ordering and cutover-time bound.
+  This does not conjure the unavailable October native-disable journal.
+- Positive installer receipts consume the probe's fail-closed manager-argv gate,
+  requiring user scope and only exact daemon-reload/read-only timer queries for
+  that installer's units. Unknown manager methods/options fail, independent of
+  wrapper status. Activity unit list, dry preservation and exact configs are checked.
+- The namespace read-only overlays systemctl, loginctl, systemd-run and busctl at
+  installed absolute executable paths as well as PATH. `/bin` aliases `/usr/bin`;
+  host-resolved manager targets are overlaid too. The original networkless,
+  cleared-environment/private-HOME/no-runtime-sockets isolation is retained.
+- The actual copied dashboard installer ran 13 mutation verbs in four forms:
+  PATH failure, swallowed PATH, swallowed `/usr/bin/systemctl` and swallowed
+  `/bin/systemctl`. **All 52 calls were recorded and rejected**: 13 shell exits
+  97, 39 swallowed shell exits 0. Controls retain manager argv and units, and the
+  positive gate is reapplied; `rejected=true` alone cannot satisfy acceptance.
+  Extra verbs include reload-or-try-restart, reenable, preset-all and isolate.
+- Source revision flags allow reproducing the originally captured owner blobs
+  without switching/writing sibling checkouts. The final receipt uses the exact
+  original revisions above. An additional HEAD-based private run also passed, but
+  its independently advanced owner revisions are not substituted for the snapshot.
+
+**Executed repair checks** (profile scratch `cand46/`; gate `.exit` is authoritative):
+
+- `r1r2-focused-verified.log/.exit`: **367 passed, 7 skipped**, 39.40s, exit 0,
+  through `heavy`. Same five-file focused selection as the original checkpoint;
+  Wave 8 now contributes 232 tests, including per-job omission/substitution,
+  per-source/drop-in, per-cutover, per-installer and swallowed absolute controls.
+- `r1r2-ruff-verified.log/.exit`: both owned Python paths pass, exit 0.
+- `installers-r1r2-final.log/.exit` and its receipt: seven real copied flows and
+  private unit writes pass, exit 0, 52 rejected activation controls. Both dry
+  audiences remain live-read historical evidence; the installer only installs
+  private units/config and never runs those payloads.
+- Unchanged `reviewer_sensitivity_601f4ab.py`: all five formerly accepted
+  corruptions now **rejected** by the positive test. `run_review_combined.py`
+  drives the actual positive pytest item through `cand46_review_override.py`:
+  `r1r2-combined.exit` is **1**, one expected AssertionError on missing window,
+  not collection/setup failure; the enclosing sensitivity runner exits 0.
+- Unchanged reviewer extra-control body, only its existing scratch output root
+  made unique: swallowed PATH **and absolute** restarts now record restart and
+  are rejected with shell exit 0. Namespace check still sees no host HOME/buses,
+  no network route and read-only /usr. Eight additional absolute manager alias
+  cases are exercised in the committed tests.
+- Full pytest/full Ruff/doctor and owner suites were **not rerun after repair**;
+  earlier focused/full/Ruff counts in the receipt are explicitly tied to
+  `601f4ab`; owner suites and doctor retain the original observation context.
+  No application code, policy or ledger changed; full-suite baseline
+  failures are not relabeled green. The first new test attempt exposed an
+  unrounded scheduler-window start; corrected to UTC minute before the passing
+  final focused run. A positive run against the old installer receipt correctly
+  failed missing activity units before the real rerun replaced that section.
+
+The API/native/journal snapshot remains **2026-11-29T10:05:23Z**, not fresh health
+from the repair pass. Effect windows are retained journal-query metadata joined
+to invocation identity, not cryptographic journal attestations; most selected
+journal message bodies lack embedded timestamps. No live job/service/installer,
+notification, portal write, scheduler mutation, deployment, restart, board/main
+landing or skill edit was performed during this repair.
+
+**Acceptance still held:** AC1/2 archive rationale and AC6 original native causal
+receipts are outstanding; AC7 remains operating-five proof with archived/billing
+limits, not eight current successes. Doctor's existing bypass/unknown findings
+remain visible. Parent must obtain independent re-review of this repair's exact
+pushed SHA before directing any landing. The four owned paths are the durable
+checkpoint; the candidate commit/remote SHA is returned in the handoff (not
+self-embedded in this document). Missing provenance actions and owners in the AC
+matrix remain unchanged.
