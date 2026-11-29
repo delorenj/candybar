@@ -143,9 +143,26 @@ def test_parse_takes_the_last_result_line_and_ignores_noise() -> None:
     assert result is not None and result.status == "success" and result.metrics.token_spend == 4
 
 
+def test_parse_oversized_usage_stays_within_token_bound() -> None:
+    from candybar.events.envelope import TOKEN_SPEND_MAX
+
+    result = parse_result_line(_line(status="failed", error="too large", input_tokens=10**100, output_tokens=42))
+    assert result is not None and result.status == "fail"
+    assert result.metrics.token_spend == TOKEN_SPEND_MAX
+
+
+def test_parse_malformed_terminal_line_does_not_use_an_earlier_attempt() -> None:
+    assert parse_result_line(_line(status="completed", input_tokens=99) + "\n" + RESULT_PREFIX + "{bad") is None
+
+
 @pytest.mark.parametrize("stdout", ["", "no result here\n", RESULT_PREFIX + "{not json", RESULT_PREFIX + "[1]"])
 def test_parse_without_a_usable_line_is_none(stdout: str) -> None:
     assert parse_result_line(stdout) is None
+
+
+def test_parse_missing_or_unrecognized_status_is_none() -> None:
+    assert parse_result_line(_line(error="no status", input_tokens=3)) is None
+    assert parse_result_line(_line(status="bogus", input_tokens=3)) is None
 
 
 # ---------------------------------------------------------------------------
@@ -235,11 +252,13 @@ def test_the_protocol_env_reaches_the_cli(tmp_path: Path, monkeypatch: pytest.Mo
 
 
 # ---------------------------------------------------------------------------
-# Live: the real hermes CLI, a throwaway HERMES_HOME (CANDYBAR_TEST_HERMES=1).
+# Live: the real hermes CLI, with the entire CLI home and profile root isolated.
+# Run with pytest --basetemp under the active profile's cache/scratch directory.
 
 # The user-level launcher, exactly what the executor unit's PATH resolves. Never a bare
 # `hermes`: a project checkout can put a profile-pinned PM launcher first on PATH.
 LIVE_HERMES = Path.home() / ".local" / "bin" / "hermes"
+OPERATOR_HERMES_HOME = Path.home() / ".hermes"
 LIVE = pytest.mark.skipif(
     os.environ.get("CANDYBAR_TEST_HERMES") != "1" or not LIVE_HERMES.exists(),
     reason="set CANDYBAR_TEST_HERMES=1 with ~/.local/bin/hermes installed",
@@ -248,11 +267,29 @@ LIVE = pytest.mark.skipif(
 
 @pytest.fixture
 def hermes_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    scratch = Path(os.environ["TMPDIR"]).resolve()
+    assert tmp_path.resolve().is_relative_to(scratch), (
+        "real Hermes tests require --basetemp under the active profile's scratch"
+    )
     home = tmp_path / "hermes-home"
-    (home / "scripts").mkdir(parents=True)
+    home.mkdir()
+    (home / "scripts").mkdir()
     (home / "config.yaml").write_text("model: test\n")
+    # -p default resolves HERMES_HOME as the profile root. Override HOME as well
+    # so subprocesses and ancillary stores cannot reach the operator's profiles.
+    monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / "xdg-config"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(home / "xdg-data"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(home / "xdg-cache"))
+    for key in ("HERMES_SESSION_KEY", "HERMES_PROFILE", "HERMES_GATEWAY_URL", "HERMES_KANBAN_TASK"):
+        monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv(HERMES_BIN_ENV, str(LIVE_HERMES))
+    # Source: hermes_cli.profiles.resolve_profile_env('default') returns
+    # profile_root_for_env_home(HERMES_HOME), i.e. this literal root.
+    assert Path(os.environ["HERMES_HOME"]).resolve() == home.resolve()
+    assert home.resolve() != OPERATOR_HERMES_HOME.resolve()
+    assert not (home / "active_profile").exists()
     return home
 
 
@@ -285,13 +322,25 @@ def _executions(home: Path, job_id: str) -> int:
 
 
 @LIVE
-def test_live_success_and_failure_map_through_the_real_cli(hermes_home: Path) -> None:
-    ok = _create_external_job(hermes_home, "ok.sh", "echo fine\n", "live-ok")
-    bad = _create_external_job(hermes_home, "bad.sh", "echo oops >&2\nexit 3\n", "live-bad")
+def test_live_success_maps_through_the_real_cli(hermes_home: Path) -> None:
+    marker = hermes_home / "resolved-home"
+    ok = _create_external_job(hermes_home, "ok.sh", f'printf "%s" "$HERMES_HOME" > "{marker}"\necho fine\n', "live-ok")
     good = resolve_outcome(run(run_target(runner={"kind": "hermes", "profile": "default", "job_id": ok}, root="", **IDS)))
     assert good.success and good.metrics.token_spend == 0
+    assert marker.read_text() == str(hermes_home)
+    assert _executions(hermes_home, ok) == 1
+
+
+@LIVE
+@pytest.mark.xfail(
+    strict=True,
+    reason="upstream Hermes _job_action returns 1 after inline failed attempt; run_and_wait emits trigger refused",
+)
+def test_live_failed_attempt_carries_its_error(hermes_home: Path) -> None:
+    bad = _create_external_job(hermes_home, "bad.sh", "echo oops >&2\nexit 3\n", "live-bad")
     failed = resolve_outcome(run(run_target(runner={"kind": "hermes", "profile": "default", "job_id": bad}, root="", **IDS)))
     assert not failed.success and "exited with code 3" in (failed.message or "")
+    assert _executions(hermes_home, bad) == 1
 
 
 @LIVE
