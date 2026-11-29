@@ -103,3 +103,41 @@ context: []
 - `systemctl --user list-timers | grep -cE 'forever-ago-vault|restic-vault|backup-drill|restic-dbdumps|milkshake-ledger|ifvault|inbox-cleanup'` -- 0 (timers retired)
 - `crontab -l | grep -c sync-vault-to-drive` -- 0
 - `curl -s http://127.0.0.1:8700/candybars` -- 8 new enabled candybars with timezone America/New_York
+
+## Reconciliation — 2026-11-29 (CAND-41)
+
+Full evidence in `deploy/migration/evidence/wave-3-2026-11-29.md`; raw
+readbacks in the candybar-pm profile cache (not committed). Findings:
+
+- **Registry/manifest parity confirmed.** All 7 active entries enabled,
+  `sync-vault-to-drive` disabled (retired); manifests match schedule/tz/runner;
+  historical verify receipts resolve.
+- **Single-clock retirement confirmed.** All 7 payload timers not-found or
+  disabled, no wants links, no crontab line, retired sync-vault paths absent;
+  owning sources carry do-not-re-enable headers and their commits are
+  ancestors of live `origin/main` (verified via `git ls-remote`).
+- **Current receipts confirmed** for forever-ago-vault (success 11-29T08:00Z +
+  payload tarball), restic-vault (success 11-28T09:30Z + snapshot 67d773d8),
+  milkshake-ledger-backup (success 11-29T07:30Z + sqlite copy + success
+  stamp), ifvault-nightly (success 11-29T06:40Z; manifest effect files absent
+  — recorded as silent-no-work inference, not independent proof),
+  restic-dbdumps (success 11-28, 3 h 13 m, single start).
+- **backup-drill scheduled receipt pending**: monthly `0 9 1 * *`, next fire
+  2026-12-01T14:00Z per live `/schedule` read-back; the 2026-10-26 manual
+  drill failure ("restic check FAILED", excluded junk) is historical, out of
+  scope to repair.
+- **DST**: fall-back 2026-11-01 observed once-only for the fixed-hour jobs;
+  `tests/test_wave3_dst.py` pins both transition instants at tick level;
+  `tests/test_wave3_executor.py` adds the executor-side replay proof
+  (production `command_for` identity → real `Executor.handle_message` → one
+  claim, one runner start, one terminal row; redelivery hits the durable
+  terminal row, no second start). Neither is a live observation; the March
+  2027 spring-forward observation stays PENDING.
+- **Open gates (not closed by this pass)**: >1 h long-runner
+  heartbeat+terminal linked evidence (the 3 h 13 m restic-dbdumps run has a
+  terminal record but the executor journal logs no in_progress lines; bus-level
+  capture needed on a future long run); failure-cause parity for OnFailure
+  alerts (wiring confirmed, cause content unproven, no live test alerts sent
+  per scope); delodocs-inbox-cleanup exit-2 failures (missing payload script
+  and unit file, owner DeLoDocs) and backup-drill drill integrity remain
+  visible pre-existing failures.
