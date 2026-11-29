@@ -266,9 +266,10 @@ async def ensure_installed(host: SystemdHost, unit: str) -> bool:
     async with _install_lock():
         changed = _atomic_write(host.dropin(unit), DROPIN_TEXT)
         held = read_held_units(host.holder_dropin)
-        if unit not in held:
-            held.add(unit)
-            changed = _atomic_write(host.holder_dropin, held_units_text(held)) or changed
+        held.add(unit)
+        # Membership alone misses drift such as a removed [Unit] header: systemd
+        # ignores the reference even though read_held_units still finds it.
+        changed = _atomic_write(host.holder_dropin, held_units_text(held)) or changed
         if not changed:
             return False
         result = await _command(host, [host.systemctl, "--user", "daemon-reload"], 60.0)

@@ -78,3 +78,54 @@ No subagent tool was available; blind, edge-case and verification-gap layers ran
 ## Spec Change Log
 
 - 2026-10-26: deployed and verified live; implemented; the "properties persist" AC premise was falsified on systemd 257 and replaced by the holder (Design Notes).
+
+## CAND-35 reconciliation candidate (2026-11-29; not a deployment or independent review)
+
+This section describes **checkout checks**, not a claim that the candidate is
+installed. The 2026-10-26 deployment and inline self-review above are historical
+receipts, not acceptance of this candidate. Current deployed-canary reads below
+observe the existing deployment, which predates this holder-drift fix. Independent
+spec/quality review of the exact candidate is still required before main landing.
+
+| AC | Current reconciliation / boundary |
+|---|---|
+| 1 — reconcile | `runners.py`, registry manifest/model/store and migration 0006, API runner route, `executor/{runner,systemd_runner,targets,worker}.py` remain the implementation. No migration or deployment was repeated; only holder-header drift was demonstrated failing in `test_runner_acceptance.py` before the minimal `ensure_installed` fix. AD-20 worker overlap skips remain untouched. |
+| 2 — storage | 0006 adds nullable JSONB; `test_registry_integration.py::test_runner_column_is_nullable_jsonb_and_old_rows_keep_running_their_entrypoint` uses isolated PG. `test_runners.py` covers manifest/API validation, register, switching and canonical no-op PATCH. Runner readback is `/candybars/{id}/runner`; Holocene shapes remain unmodified. |
+| 3 — exec | `test_exec_runner.py` covers cwd distinctions, literal env with AD-8 precedence, SIGTERM/SIGKILL timeout, exit/result/hook; `test_runner_acceptance.py` adds a real subprocess argv-boundary/no-shell-interpolation check and a real shortened hook timeout under the unchanged 60s production cap. `test_metering.py` covers exec metering; live delegated-cgroup integration was not run in this candidate check. |
+| 4 — systemd | `test_systemd_runner.py` pins `start --wait`, refusal and stderr/journal handling; `test_runner_systemd_fixture.py` uses **uniquely named disposable real user units** and the real runner/worker terminal path for success, exit 3 and unstartable units, with literal EnvironmentFile, hardening, TimeoutStartSec and native OnFailure (local marker only). No operator unit or real notification target was started. |
+| 5 — accounting | Stub tests pin MemoryPeak, CPUUsageNSec/monotonic span, ExecMainStatus/Result, unavailable-property zeroes, journal by InvocationID with stderr fallback and cgroup PID GPU sampler. The disposable fixture on systemd 257 (257.9-0ubuntu2.5) confirms unheld successful oneshot accounting is collected (`MemoryPeak=[not set]`/empty InvocationID), while its separate holder retains nonzero MemoryPeak and CPU accounting without RemainAfterExit or restart. Real `CANDYBAR_TEST_GPU=1` NVIDIA pmon suite: 26 passed (RTX 3090, driver 580.159.03); this tests exec sampler, not a GPU-using systemd fixture. |
+| 6 — AD-8 | `test_systemd_runner.py` and acceptance tests check `50-candybar.conf` env-file and holder text, one reload on install, idempotent unchanged second start with fresh env and no reload. The new header-drift test proves that a bare `After=` without `[Unit]` (previously counted held) is repaired. Real fixture checks fresh invocation IDs, a reported `token_spend=41` result file, and unchanged second-start holder mtime; exit-code fallback is exercised by units without result files. |
+| 7 — failure hooks | `test_exec_runner.py`, `test_executor_runner_dispatch.py` and `test_runner_acceptance.py` cover exactly once after record, no hook on success/redelivery/shutdown, best-effort error handling, protocol and failure-message env, 60s configured cap with bounded timeout. Real fixture sees native OnFailure local marker for exit 3 and no executor hook, but the same hook executes on the unstartable no-OnFailure unit. |
+| 8 — verification | Focused suite: 251 passed, 9 skipped against isolated PG/NATS plus the disposable real manager (see below). Full default suite with Node/Rust required: 2200 passed, 82 skipped, **10 failed** (7 policy conditional-rollback cases in untouched CAND-50 tests; 3 context-sync tests reject this profile scratch directory as excluded). Targeted lint of changed Python paths passed; repo-wide ruff remains failing with 103 errors in untouched paths. Read-only doctor exit 2 (`repo=pass`, `machine=unknown`) retains two update-notifier system timers and unknown `hermes:earshot-pm:b0a35860840f` owner; audit omits remote hosts, other users' private crontabs and n8n. No policy or native clock changed. |
+
+Current read-only canary receipt (2026-11-29, 06:00 UTC scheduled tick
+`tick:29932200`, **deployed pre-candidate code**): `/runner` returns
+`deploy-smoke-exec` argv `/bin/sh -c ... echo "smoke-exec $SMOKE_LITERAL"`
+with `SMOKE_LITERAL=ok`, workdir `/tmp`; history has terminal success
+`8d5c28c5-adf0-5626-847f-2ed9fbeb421e`, 34 ms, memory 3297280 B,
+CPU 0.012364 s. `/runner` returns `deploy-smoke-systemd` unit
+`candybar-smoke.service`; history has terminal success
+`9b960f1c-1517-54d1-b75e-1c40730d65c0`, 35 ms, memory 3063808 B,
+CPU 0.010618 s. Bounded user journal at 06:00 UTC logs
+`candybar-smoke ok invocation=9b960f1c-1517-54d1-b75e-1c40730d65c0 trigger=scheduled`
+and executor journal records that same invocation and the exec invocation as
+success; the exec canary's expected literal output is specified by its runner,
+but was **not** independently joined to an exec stdout receipt. These are
+current readbacks of a prior deployment, not proof the candidate was deployed.
+
+Verification commands and limits: focused runner/executor/registry suite with
+`DATABASE_URL`/`NATS_URL` pointed at separate disposable containers and
+`CANDYBAR_TEST_PG=1 CANDYBAR_TEST_NATS=1 CANDYBAR_TEST_RUNNER_FIXTURE=1`
+returned **251 passed, 9 skipped**. The nine skips include the older
+`CANDYBAR_TEST_SYSTEMD` suite, deliberately not enabled because it uses the
+production holder. Both fixture containers and all fixture user units were
+removed afterward. The full suite's 10 failures and repo-wide lint defects
+are not silently considered passing. The seven policy failures reproduce on an
+archive of the exact base commit `a2e85880` (7 failed, 53 passed across the
+CAND-50/policy selections); the three context-sync failures arise under this
+profile's scratch path containing the excluded component `cache`. Full-suite
+failures were not repaired in this runner scope. No CAND-50 or context-sync/policy
+code was changed here. Doctor JSON and API readback snapshots are in profile scratch
+(`cand35-doctor-final.json`, `cand35-canaries-final.json`) for reviewer
+inspection; scratch is not a committed artifact. `deploy/README.md` describes
+the safe disposable fixture procedure.
