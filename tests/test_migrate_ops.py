@@ -84,13 +84,18 @@ class World:
         if command.startswith("systemctl --user is-enabled"):
             return ShellResult(0, "enabled\n" if self.enabled else "not-found\n")
         if command.startswith(f"systemctl --user is-active {SERVICE}"):
-            return ShellResult(0, "activating\n" if self.service_running else "inactive\n")
+            return ShellResult(
+                0, "activating\n" if self.service_running else "inactive\n"
+            )
         if command.startswith("systemctl --user is-active"):
             return ShellResult(0, "active\n" if self.active else "inactive\n")
         if command.startswith("systemctl --user list-timers"):
-            row = {"unit": TIMER, "activates": SERVICE,
-                   "next": usec(self.next) if self.active else None,
-                   "last": usec(self.last) if self.last else 0}
+            row = {
+                "unit": TIMER,
+                "activates": SERVICE,
+                "next": usec(self.next) if self.active else None,
+                "last": usec(self.last) if self.last else 0,
+            }
             return ShellResult(0, json.dumps([row]))
         if command.startswith("systemctl --user show -p FragmentPath"):
             return ShellResult(0, "")
@@ -147,14 +152,22 @@ class World:
         self.candybars[candybar_id]["enabled"] = enabled
         return self.candybars[candybar_id]
 
-    def invocations_of(self, candybar_id: str, limit: int = 500) -> list[dict[str, Any]]:
+    def invocations_of(
+        self, candybar_id: str, limit: int = 500
+    ) -> list[dict[str, Any]]:
         self._up("GET invocations")
         return self.invocations.get(candybar_id, [])
 
     def host(self) -> Host:
         api = _Api(self)
-        return Host(api=api, shell=self.shell, read=lambda p: "", now=lambda: self.now,
-                    sleep=self.sleep, echo=self.echoes.append)
+        return Host(
+            api=api,
+            shell=self.shell,
+            read=lambda p: "",
+            now=lambda: self.now,
+            sleep=self.sleep,
+            echo=self.echoes.append,
+        )
 
     echoes: list[str]
 
@@ -179,8 +192,11 @@ def ledger_path(tmp_path: Path) -> Path:
     path = tmp_path / "deploy" / "migration" / "ledger.yaml"
     path.parent.mkdir(parents=True)
     entry = LedgerEntry.model_validate(
-        entry_data(disable=[DISABLE], rollback=[ENABLE],
-                   native={**entry_data()["native"], "unit_file": UNIT_FILE})
+        entry_data(
+            disable=[DISABLE],
+            rollback=[ENABLE],
+            native={**entry_data()["native"], "unit_file": UNIT_FILE},
+        )
     )
     save_ledger(path, Ledger(jobs=[entry]))
     return path
@@ -201,9 +217,15 @@ def output(world: World) -> str:
 # cutover
 
 
-def test_cutover_registers_disabled_then_retires_then_enables(world: World, ledger_path: Path) -> None:
+def test_cutover_registers_disabled_then_retires_then_enables(
+    world: World, ledger_path: Path
+) -> None:
     assert ops.cutover(world.host(), ledger_path, JOB) == EXIT_OK
-    assert world.log == ["POST /candybars enabled=False", f"$ {DISABLE}", "enabled=True"]
+    assert world.log == [
+        "POST /candybars enabled=False",
+        f"$ {DISABLE}",
+        "enabled=True",
+    ]
     entry = entry_of(ledger_path)
     assert entry.status == "cutover" and entry.cutover_at == T0
     [registered] = world.candybars.values()
@@ -231,7 +253,9 @@ def test_cutover_refused_near_the_native_fire(world: World, ledger_path: Path) -
     assert "native fire" in entry.history[-1].detail
 
 
-def test_cutover_refused_near_the_candybar_fire(world: World, ledger_path: Path) -> None:
+def test_cutover_refused_near_the_candybar_fire(
+    world: World, ledger_path: Path
+) -> None:
     world.next = datetime(2026, 10, 27, 9, 33, tzinfo=UTC)
     world.last = datetime(2026, 10, 26, 9, 33, tzinfo=UTC)
     world.now = datetime(2026, 10, 27, 9, 22, tzinfo=UTC)  # the candybar fires in 60s
@@ -251,8 +275,12 @@ def test_cutover_refused_while_a_jittered_native_run_may_be_pending(
     assert "may still be pending" in entry_of(ledger_path).history[-1].detail
 
 
-def test_cutover_refused_in_the_first_seconds_of_a_fire_minute(world: World, ledger_path: Path) -> None:
-    world.next = datetime(2026, 10, 27, 9, 23, tzinfo=UTC)  # no jitter on this occurrence
+def test_cutover_refused_in_the_first_seconds_of_a_fire_minute(
+    world: World, ledger_path: Path
+) -> None:
+    world.next = datetime(
+        2026, 10, 27, 9, 23, tzinfo=UTC
+    )  # no jitter on this occurrence
     world.now = datetime(2026, 10, 27, 9, 23, 5, tzinfo=UTC)
     world.last = world.now - timedelta(seconds=5)
     world.shell(":")  # the timer fires at 09:23:00
@@ -260,19 +288,27 @@ def test_cutover_refused_in_the_first_seconds_of_a_fire_minute(world: World, led
     assert "just happened" in entry_of(ledger_path).history[-1].detail
 
 
-def test_cutover_refused_while_a_native_run_is_in_progress(world: World, ledger_path: Path) -> None:
+def test_cutover_refused_while_a_native_run_is_in_progress(
+    world: World, ledger_path: Path
+) -> None:
     world.service_running = True
     assert ops.cutover(world.host(), ledger_path, JOB) == EXIT_FAILED
     assert "in progress" in entry_of(ledger_path).history[-1].detail
 
 
-def test_cutover_wait_lets_the_fire_pass_then_proceeds(world: World, ledger_path: Path) -> None:
+def test_cutover_wait_lets_the_fire_pass_then_proceeds(
+    world: World, ledger_path: Path
+) -> None:
     fire = world.next
     world.now = fire - timedelta(seconds=30)
     assert ops.cutover(world.host(), ledger_path, JOB, wait_s=600) == EXIT_OK
     # Waited past the native fire (the timer ran it), then past the guard.
     assert world.last == fire and world.now >= fire
-    assert world.log == ["POST /candybars enabled=False", f"$ {DISABLE}", "enabled=True"]
+    assert world.log == [
+        "POST /candybars enabled=False",
+        f"$ {DISABLE}",
+        "enabled=True",
+    ]
 
 
 def test_cutover_wait_gives_up(world: World, ledger_path: Path) -> None:
@@ -296,7 +332,9 @@ def test_disable_command_failure_restores_native_and_keeps_candybar_disabled(
     assert world.active and world.enabled
 
 
-def test_native_still_active_after_disable_is_a_failure(world: World, ledger_path: Path) -> None:
+def test_native_still_active_after_disable_is_a_failure(
+    world: World, ledger_path: Path
+) -> None:
     world.ignore_disable = True
     assert ops.cutover(world.host(), ledger_path, JOB) == EXIT_FAILED
     assert "not retired" in entry_of(ledger_path).history[-1].detail
@@ -306,9 +344,16 @@ def test_native_still_active_after_disable_is_a_failure(world: World, ledger_pat
 def test_enable_failure_restores_native(world: World, ledger_path: Path) -> None:
     world.fail_enable = True
     assert ops.cutover(world.host(), ledger_path, JOB) == EXIT_FAILED
-    assert world.log == [
-        "POST /candybars enabled=False", f"$ {DISABLE}", "enabled=True", f"$ {ENABLE}",
-    ]
+    assert (
+        world.log
+        == [
+            "POST /candybars enabled=False",
+            f"$ {DISABLE}",
+            "enabled=True",
+            f"$ {ENABLE}",
+            "enabled=False",  # a lost enable response could have committed; converge after restore
+        ]
+    )
     assert world.active and entry_of(ledger_path).status == "planned"
     [registered] = world.candybars.values()
     assert registered["enabled"] is False
@@ -322,7 +367,9 @@ def test_failed_restore_asks_for_manual_action(world: World, ledger_path: Path) 
     assert "RESTORE FAILED" in entry_of(ledger_path).history[-1].detail
 
 
-def test_a_surprise_after_retirement_still_restores_native(world: World, ledger_path: Path) -> None:
+def test_a_surprise_after_retirement_still_restores_native(
+    world: World, ledger_path: Path
+) -> None:
     calls = {"n": 0}
     real = world.shell
 
@@ -342,13 +389,17 @@ def test_a_surprise_after_retirement_still_restores_native(world: World, ledger_
     assert registered["enabled"] is False
 
 
-def test_register_failure_touches_nothing_native(world: World, ledger_path: Path) -> None:
+def test_register_failure_touches_nothing_native(
+    world: World, ledger_path: Path
+) -> None:
     world.api_down = True
     assert ops.cutover(world.host(), ledger_path, JOB) == EXIT_FAILED
     assert world.log == [] and world.active
 
 
-def test_name_taken_by_an_unrecorded_candybar_is_refused(world: World, ledger_path: Path) -> None:
+def test_name_taken_by_an_unrecorded_candybar_is_refused(
+    world: World, ledger_path: Path
+) -> None:
     world.candybars["x"] = {"id": "x", "name": "cache-prune-daily", "enabled": True}
     assert ops.cutover(world.host(), ledger_path, JOB) == EXIT_USAGE
     assert world.active and f"$ {DISABLE}" not in world.log
@@ -367,8 +418,11 @@ def test_on_failure_hook_on_a_unit_with_onfailure_blocks_cutover(
     world: World, ledger_path: Path
 ) -> None:
     ledger = load_ledger(ledger_path)
-    ledger.jobs[0].candybar["runner"] = {"kind": "systemd", "unit": SERVICE,
-                                         "on_failure": ["/bin/alert"]}
+    ledger.jobs[0].candybar["runner"] = {
+        "kind": "systemd",
+        "unit": SERVICE,
+        "on_failure": ["/bin/alert"],
+    }
     save_ledger(ledger_path, ledger)
     world.on_failure = "cache-prune-alert.service"
     assert ops.cutover(world.host(), ledger_path, JOB) == EXIT_FAILED
@@ -389,7 +443,9 @@ def cut(world: World, path: Path) -> str:
     return entry_of(path).candybar_id or ""
 
 
-def test_rollback_restores_native_first_then_disables(world: World, ledger_path: Path) -> None:
+def test_rollback_restores_native_first_then_disables(
+    world: World, ledger_path: Path
+) -> None:
     cid = cut(world, ledger_path)
     assert ops.rollback(world.host(), ledger_path, JOB, reason="drill") == EXIT_OK
     assert world.log == [f"$ {ENABLE}", "enabled=False"]
@@ -429,7 +485,9 @@ def test_rollback_whose_restore_fails_leaves_the_candybar_enabled(
     assert entry_of(ledger_path).status == "cutover"
 
 
-def test_rollback_of_a_planned_or_finished_entry(world: World, ledger_path: Path) -> None:
+def test_rollback_of_a_planned_or_finished_entry(
+    world: World, ledger_path: Path
+) -> None:
     assert ops.rollback(world.host(), ledger_path, JOB) == EXIT_FAILED
     cut(world, ledger_path)
     assert ops.rollback(world.host(), ledger_path, JOB) == EXIT_OK
@@ -438,7 +496,9 @@ def test_rollback_of_a_planned_or_finished_entry(world: World, ledger_path: Path
     assert world.log == []
 
 
-def test_recutover_after_a_pending_rollback_disables_first(world: World, ledger_path: Path) -> None:
+def test_recutover_after_a_pending_rollback_disables_first(
+    world: World, ledger_path: Path
+) -> None:
     cid = cut(world, ledger_path)
     world.api_down = True
     assert ops.rollback(world.host(), ledger_path, JOB) == EXIT_PENDING
@@ -446,8 +506,13 @@ def test_recutover_after_a_pending_rollback_disables_first(world: World, ledger_
     world.log.clear()
     world.now += timedelta(hours=1)
     assert ops.cutover(world.host(), ledger_path, JOB) == EXIT_OK
-    assert world.log == [f"GET {cid}", "enabled=False", f"PATCH {cid}", f"$ {DISABLE}",
-                         "enabled=True"]
+    assert world.log == [
+        f"GET {cid}",
+        "enabled=False",
+        f"PATCH {cid}",
+        f"$ {DISABLE}",
+        "enabled=True",
+    ]
     assert entry_of(ledger_path).candybar_id == cid and len(world.candybars) == 1
 
 
@@ -459,13 +524,17 @@ def test_decommission_a_cut_over_job_disables_the_candybar_and_keeps_native_reti
     world: World, ledger_path: Path
 ) -> None:
     cid = cut(world, ledger_path)
-    assert ops.decommission(world.host(), ledger_path, JOB, reason="never used") == EXIT_OK
+    assert (
+        ops.decommission(world.host(), ledger_path, JOB, reason="never used") == EXIT_OK
+    )
     assert world.log == ["enabled=False"]  # native was already retired: no command run
     assert world.candybars[cid]["enabled"] is False and not world.active
     entry = entry_of(ledger_path)
     assert entry.status == "decommissioned" and not entry.disable_pending
     assert [(h.action, h.outcome) for h in entry.history[-2:]] == [
-        ("decommission", "ok"), ("decommission", "ok")]
+        ("decommission", "ok"),
+        ("decommission", "ok"),
+    ]
     assert entry.history[-2].detail == "never used"
 
 
@@ -479,10 +548,16 @@ def test_decommission_accepts_a_native_scheduler_whose_state_is_gone(
     cid = cut(world, ledger_path)
     world.log.clear()
     monkeypatch.setattr(
-        ops.Host, "probe",
-        lambda self, entry: NativeState(active=False, retired=False, absent=True, detail="gone"),
+        ops.Host,
+        "probe",
+        lambda self, entry: NativeState(
+            active=False, retired=False, absent=True, detail="gone"
+        ),
     )
-    assert ops.decommission(world.host(), ledger_path, JOB, reason="profile retired") == EXIT_OK
+    assert (
+        ops.decommission(world.host(), ledger_path, JOB, reason="profile retired")
+        == EXIT_OK
+    )
     assert world.log == ["enabled=False"] and world.candybars[cid]["enabled"] is False
     assert entry_of(ledger_path).status == "decommissioned"
 
@@ -494,8 +569,11 @@ def test_decommission_still_refuses_an_unknown_native_state(
 
     cut(world, ledger_path)
     monkeypatch.setattr(
-        ops.Host, "probe",
-        lambda self, entry: NativeState(active=False, retired=False, detail="unreadable"),
+        ops.Host,
+        "probe",
+        lambda self, entry: NativeState(
+            active=False, retired=False, detail="unreadable"
+        ),
     )
     assert ops.decommission(world.host(), ledger_path, JOB, reason="x") == EXIT_FAILED
     assert entry_of(ledger_path).status == "cutover"
@@ -510,7 +588,9 @@ def test_decommission_requires_a_reason(world: World, ledger_path: Path) -> None
 def test_decommission_of_a_planned_job_retires_the_active_native_scheduler(
     world: World, ledger_path: Path
 ) -> None:
-    assert ops.decommission(world.host(), ledger_path, JOB, reason="not needed") == EXIT_OK
+    assert (
+        ops.decommission(world.host(), ledger_path, JOB, reason="not needed") == EXIT_OK
+    )
     assert world.log == [f"$ {DISABLE}"]  # no candybar was ever registered: no API call
     assert not world.active and not world.candybars
     assert entry_of(ledger_path).status == "decommissioned"
@@ -531,7 +611,9 @@ def test_decommission_with_the_api_down_finishes_on_a_rerun(
 ) -> None:
     cid = cut(world, ledger_path)
     world.api_down = True
-    assert ops.decommission(world.host(), ledger_path, JOB, reason="gone") == EXIT_PENDING
+    assert (
+        ops.decommission(world.host(), ledger_path, JOB, reason="gone") == EXIT_PENDING
+    )
     entry = entry_of(ledger_path)
     assert entry.status == "decommissioned" and entry.disable_pending
     assert world.candybars[cid]["enabled"] is True  # unreachable
@@ -551,13 +633,22 @@ def test_decommission_is_idempotent(world: World, ledger_path: Path) -> None:
     assert world.log == []
 
 
-def test_decommission_unknown_id_is_a_usage_error(world: World, ledger_path: Path) -> None:
-    assert ops.decommission(world.host(), ledger_path, "systemd:nope.timer", reason="x") == EXIT_USAGE
+def test_decommission_unknown_id_is_a_usage_error(
+    world: World, ledger_path: Path
+) -> None:
+    assert (
+        ops.decommission(world.host(), ledger_path, "systemd:nope.timer", reason="x")
+        == EXIT_USAGE
+    )
 
 
-def test_rollback_refuses_a_decommissioned_entry(world: World, ledger_path: Path) -> None:
+def test_rollback_refuses_a_decommissioned_entry(
+    world: World, ledger_path: Path
+) -> None:
     cut(world, ledger_path)
-    assert ops.decommission(world.host(), ledger_path, JOB, reason="never used") == EXIT_OK
+    assert (
+        ops.decommission(world.host(), ledger_path, JOB, reason="never used") == EXIT_OK
+    )
     world.log.clear()
     world.echoes.clear()
     assert ops.rollback(world.host(), ledger_path, JOB) == EXIT_FAILED
@@ -566,7 +657,9 @@ def test_rollback_refuses_a_decommissioned_entry(world: World, ledger_path: Path
     assert not world.active and entry_of(ledger_path).status == "decommissioned"
 
 
-def test_cutover_and_verify_refuse_a_decommissioned_entry(world: World, ledger_path: Path) -> None:
+def test_cutover_and_verify_refuse_a_decommissioned_entry(
+    world: World, ledger_path: Path
+) -> None:
     cut(world, ledger_path)
     assert ops.decommission(world.host(), ledger_path, JOB, reason="gone") == EXIT_OK
     world.log.clear()
@@ -575,17 +668,23 @@ def test_cutover_and_verify_refuse_a_decommissioned_entry(world: World, ledger_p
     assert world.log == [] and entry_of(ledger_path).status == "decommissioned"
 
 
-def test_decommissioned_entries_are_not_planned_by_default(world: World, ledger_path: Path) -> None:
+def test_decommissioned_entries_are_not_planned_by_default(
+    world: World, ledger_path: Path
+) -> None:
     cut(world, ledger_path)
     assert ops.decommission(world.host(), ledger_path, JOB, reason="gone") == EXIT_OK
     world.echoes.clear()
     assert ops.plan(world.host(), ledger_path, []) == EXIT_OK
     assert "no entries to plan" in output(world)
-    assert ops.plan(world.host(), ledger_path, [JOB]) == EXIT_OK  # explicit id: informational
+    assert (
+        ops.plan(world.host(), ledger_path, [JOB]) == EXIT_OK
+    )  # explicit id: informational
     assert "decommissioned" in output(world) and "cutover now" not in output(world)
 
 
-def test_plan_flags_a_resurrected_native_scheduler(world: World, ledger_path: Path) -> None:
+def test_plan_flags_a_resurrected_native_scheduler(
+    world: World, ledger_path: Path
+) -> None:
     cut(world, ledger_path)
     assert ops.decommission(world.host(), ledger_path, JOB, reason="gone") == EXIT_OK
     world.enabled = world.active = True  # an installer re-ran
@@ -593,11 +692,16 @@ def test_plan_flags_a_resurrected_native_scheduler(world: World, ledger_path: Pa
     assert "ACTIVE for a decommissioned job" in output(world)
 
 
-def test_status_marks_a_resurrected_decommissioned_entry(world: World, ledger_path: Path) -> None:
+def test_status_marks_a_resurrected_decommissioned_entry(
+    world: World, ledger_path: Path
+) -> None:
     cid = cut(world, ledger_path)
     assert ops.decommission(world.host(), ledger_path, JOB, reason="gone") == EXIT_OK
     world.echoes.clear()
-    assert ops.status(world.host(), ledger_path, as_json=True, probe_native=True) == EXIT_OK
+    assert (
+        ops.status(world.host(), ledger_path, as_json=True, probe_native=True)
+        == EXIT_OK
+    )
     [row] = json.loads(output(world))
     assert row["status"] == "decommissioned" and row["enabled"] is False
     assert row["native"] == "retired" and "resurrected" not in row
@@ -611,14 +715,26 @@ def test_status_marks_a_resurrected_decommissioned_entry(world: World, ledger_pa
 # verify
 
 
-def run_row(trigger: str, result: str | None, started: datetime, **kw: Any) -> dict[str, Any]:
-    return {"id": str(uuid4()), "trigger": trigger, "result": result,
-            "startedAt": started.isoformat(), "finishedAt": started.isoformat(),
-            "exitCode": 0 if result == "success" else 1, "runtimeMs": 5,
-            "memoryPeakBytes": 4096, "cpuLoad": 0.2, **kw}
+def run_row(
+    trigger: str, result: str | None, started: datetime, **kw: Any
+) -> dict[str, Any]:
+    return {
+        "id": str(uuid4()),
+        "trigger": trigger,
+        "result": result,
+        "startedAt": started.isoformat(),
+        "finishedAt": started.isoformat(),
+        "exitCode": 0 if result == "success" else 1,
+        "runtimeMs": 5,
+        "memoryPeakBytes": 4096,
+        "cpuLoad": 0.2,
+        **kw,
+    }
 
 
-def test_verify_waits_for_the_first_scheduled_run(world: World, ledger_path: Path) -> None:
+def test_verify_waits_for_the_first_scheduled_run(
+    world: World, ledger_path: Path
+) -> None:
     cid = cut(world, ledger_path)
     world.invocations[cid] = [
         run_row("manual", "success", T0 + timedelta(minutes=1)),  # never the proof
@@ -645,14 +761,17 @@ def test_verify_success(world: World, ledger_path: Path) -> None:
 
 def test_verify_failed_first_run(world: World, ledger_path: Path) -> None:
     cid = cut(world, ledger_path)
-    world.invocations[cid] = [run_row("misfire", "fail", T0 + timedelta(hours=1),
-                                      errorMessage="exit code 3")]
+    world.invocations[cid] = [
+        run_row("misfire", "fail", T0 + timedelta(hours=1), errorMessage="exit code 3")
+    ]
     assert ops.verify(world.host(), ledger_path, JOB) == EXIT_FAILED
     assert entry_of(ledger_path).status == "cutover"
     assert "rollback" in output(world)
 
 
-def test_verify_on_result_parity_for_a_natively_failing_job(world: World, ledger_path: Path) -> None:
+def test_verify_on_result_parity_for_a_natively_failing_job(
+    world: World, ledger_path: Path
+) -> None:
     ledger = load_ledger(ledger_path)
     ledger.jobs[0].native_failing = True
     save_ledger(ledger_path, ledger)
@@ -663,7 +782,9 @@ def test_verify_on_result_parity_for_a_natively_failing_job(world: World, ledger
     assert entry.status == "verified" and entry.verification.result == "fail"
 
 
-def test_verify_catches_a_resurrected_native_scheduler(world: World, ledger_path: Path) -> None:
+def test_verify_catches_a_resurrected_native_scheduler(
+    world: World, ledger_path: Path
+) -> None:
     cid = cut(world, ledger_path)
     world.invocations[cid] = [run_row("scheduled", "success", T0 + timedelta(hours=1))]
     world.enabled = world.active = True  # an installer re-run re-enabled the timer
@@ -701,14 +822,27 @@ def test_plan_reports_the_guard(world: World, ledger_path: Path) -> None:
     assert "cutover now: refused" in output(world)
 
 
-def test_status_lists_entries_with_their_enabled_flag(world: World, ledger_path: Path) -> None:
+def test_status_lists_entries_with_their_enabled_flag(
+    world: World, ledger_path: Path
+) -> None:
     cid = cut(world, ledger_path)
     world.echoes.clear()
-    assert ops.status(world.host(), ledger_path, as_json=True, probe_native=True) == EXIT_OK
+    assert (
+        ops.status(world.host(), ledger_path, as_json=True, probe_native=True)
+        == EXIT_OK
+    )
     [row] = json.loads(output(world))
-    assert row == {"id": JOB, "wave": "7.7", "status": "cutover", "candybar": "cache-prune-daily",
-                   "candybarId": cid, "enabled": True, "disablePending": False,
-                   "verifiedBy": None, "native": "retired"}
+    assert row == {
+        "id": JOB,
+        "wave": "7.7",
+        "status": "cutover",
+        "candybar": "cache-prune-daily",
+        "candybarId": cid,
+        "enabled": True,
+        "disablePending": False,
+        "verifiedBy": None,
+        "native": "retired",
+    }
     world.api_down = True
     world.echoes.clear()
     assert ops.status(world.host(), ledger_path) == EXIT_OK
@@ -734,13 +868,26 @@ def test_cli_wiring(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     runner = CliRunner()
     result = runner.invoke(app, ["migrate", "status", "--ledger", str(path)])
     assert result.exit_code == 0 and "no entries" in result.output
-    result = runner.invoke(app, ["migrate", "verify", "systemd:nope.timer", "--ledger", str(path)])
-    assert result.exit_code == EXIT_USAGE
     result = runner.invoke(
-        app, ["migrate", "decommission", "systemd:nope.timer", "--reason", "x", "--ledger", str(path)]
+        app, ["migrate", "verify", "systemd:nope.timer", "--ledger", str(path)]
     )
     assert result.exit_code == EXIT_USAGE
-    result = runner.invoke(app, ["migrate", "decommission", "systemd:nope.timer", "--ledger", str(path)])
+    result = runner.invoke(
+        app,
+        [
+            "migrate",
+            "decommission",
+            "systemd:nope.timer",
+            "--reason",
+            "x",
+            "--ledger",
+            str(path),
+        ],
+    )
+    assert result.exit_code == EXIT_USAGE
+    result = runner.invoke(
+        app, ["migrate", "decommission", "systemd:nope.timer", "--ledger", str(path)]
+    )
     assert result.exit_code == 2  # --reason is required (typer usage error)
     monkeypatch.setenv("CANDYBAR_LEDGER", str(path))
     result = runner.invoke(app, ["migrate", "plan"])

@@ -154,7 +154,9 @@ def refusal(entry: LedgerEntry, state: NativeState, now: datetime) -> str | None
             f"{int(guard.total_seconds())}s cutover guard"
         )
     if fires.prev is not None and now - fires.prev < SETTLE:
-        return f"the candybar fire at {fmt(fires.prev, tz)} just happened; let it settle"
+        return (
+            f"the candybar fire at {fmt(fires.prev, tz)} just happened; let it settle"
+        )
     jitter = timedelta(seconds=entry.native.jitter_s)
     if (
         state.active
@@ -194,12 +196,15 @@ def _run(host: Host, commands: Iterable[str]) -> str | None:
 
 def _restore_native(host: Host, entry: LedgerEntry) -> str | None:
     """Run the rollback commands and probe the native scheduler active again."""
-    failure = _run(host, entry.rollback)
-    if failure is not None:
-        return failure
-    after = host.probe(entry)
-    if not after.active:
-        return f"the native scheduler is not active after the rollback commands ({after.detail})"
+    try:
+        failure = _run(host, entry.rollback)
+        if failure is not None:
+            return failure
+        after = host.probe(entry)
+        if not after.active:
+            return f"the native scheduler is not active after the rollback commands ({after.detail})"
+    except Exception as exc:  # noqa: BLE001 - recovery failures must reach the ledger, not escape
+        return f"unexpected {type(exc).__name__}: {exc}"
     return None
 
 
@@ -207,7 +212,8 @@ def _parse_ts(value: object) -> datetime | None:
     if not isinstance(value, str):
         return None
     try:
-        return datetime.fromisoformat(value).astimezone(UTC)
+        parsed = datetime.fromisoformat(value)
+        return parsed.astimezone(UTC) if parsed.tzinfo is not None else None
     except ValueError:
         return None
 
@@ -456,6 +462,7 @@ def _cutover(
     save_ledger(path, ledger)  # the id is on disk before anything native changes
 
     failure: str | None = None
+    enable_attempted = False
     try:
         # 2. Retire the native scheduler (skipped when it already is).
         if state.active:
@@ -470,6 +477,7 @@ def _cutover(
         # 3. Enable the candybar.
         if failure is None:
             try:
+                enable_attempted = True
                 host.api.set_enabled(candybar_id, True)
             except ApiError as exc:
                 failure = f"enable: {exc}"
@@ -480,7 +488,29 @@ def _cutover(
         restored = _restore_native(host, entry)
         if restored is None:
             entry.record(host.now(), "cutover", "failed", f"{failure}; native restored")
-            host.echo("native scheduler restored; the candybar stays disabled")
+            if enable_attempted:
+                # The API may have committed enabled=true before its response
+                # was lost. Persist recoverable rollback state before trying to
+                # converge; never assume a failed request left the row disabled.
+                previous_status = entry.status
+                entry.status = STATUS_ROLLED_BACK
+                entry.disable_pending = True
+                save_ledger(path, ledger)
+                try:
+                    host.api.set_enabled(candybar_id, False)
+                except ApiError as exc:
+                    entry.record(
+                        host.now(), "rollback", "pending", f"candybar disable: {exc}"
+                    )
+                else:
+                    entry.disable_pending = False
+                    entry.status = previous_status
+            if entry.disable_pending:
+                host.echo(
+                    "native restored; Candybar disable is pending. Re-run migrate rollback."
+                )
+            else:
+                host.echo("native scheduler restored; the candybar stays disabled")
         else:
             entry.record(
                 host.now(),
@@ -529,16 +559,11 @@ def verify(host: Host, path: Path, job_id: str) -> int:
 
 
 def _verify(host: Host, path: Path, ledger: Ledger, entry: LedgerEntry) -> int:
-    if entry.status == STATUS_VERIFIED:
-        host.echo(
-            f"{entry.id} already verified by invocation {entry.verification.invocation_id}"
-        )
-        return EXIT_OK
     if entry.status == STATUS_DECOMMISSIONED:
         host.echo(f"{entry.id} is decommissioned: nothing to verify")
         return EXIT_FAILED
     if (
-        entry.status != STATUS_CUTOVER
+        entry.status not in (STATUS_CUTOVER, STATUS_VERIFIED)
         or not entry.candybar_id
         or entry.cutover_at is None
     ):
@@ -558,6 +583,23 @@ def _verify(host: Host, path: Path, ledger: Ledger, entry: LedgerEntry) -> int:
             "schedulers. Re-run its disable commands and fix the source of truth that re-enabled it."
         )
         return EXIT_FAILED
+    if not state.retired:
+        entry.record(
+            host.now(),
+            "verify",
+            "failed",
+            f"native retirement unconfirmed: {state.detail}",
+        )
+        save_ledger(path, ledger)
+        host.echo(
+            f"{entry.id}: cannot confirm the native scheduler is retired ({state.detail})"
+        )
+        return EXIT_FAILED
+    if entry.status == STATUS_VERIFIED:
+        host.echo(
+            f"{entry.id} already verified by invocation {entry.verification.invocation_id}"
+        )
+        return EXIT_OK
     try:
         invocations = host.api.invocations(entry.candybar_id)
     except ApiError as exc:
@@ -567,9 +609,11 @@ def _verify(host: Host, path: Path, ledger: Ledger, entry: LedgerEntry) -> int:
         inv
         for inv in invocations
         if inv.get("trigger") in SCHEDULED_TRIGGERS
-        and inv.get("result") is not None
+        and inv.get("result") in ("success", "fail")
         and (started := _parse_ts(inv.get("startedAt"))) is not None
         and started >= entry.cutover_at
+        and (finished := _parse_ts(inv.get("finishedAt"))) is not None
+        and finished >= started
     ]
     if not runs:
         nxt = candybar_fires(entry, host.now()).next
@@ -737,7 +781,9 @@ def _decommission(
             # Decommission is terminal and only disables the candybar, so a
             # native scheduler whose state no longer exists at all is as
             # retired as it will ever get.
-            host.echo(f"decommission {entry.id}: native scheduler absent ({state.detail})")
+            host.echo(
+                f"decommission {entry.id}: native scheduler absent ({state.detail})"
+            )
         elif not state.active and not state.retired:
             entry.record(
                 host.now(),
