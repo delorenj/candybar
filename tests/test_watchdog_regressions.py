@@ -18,10 +18,10 @@ FAULTS = [
     "healthz-http", "healthz-timeout", "executor", "missing-canary", "missing-invocations",
     "stale", "wedged", "failed-result", "literal-none-result", "literal-null-result",
     "missing-time", "invalid-time", "future-time", "wrong-time-type", "missing-result",
-    "wrong-result-type", "wrong-finished-type",
+    "wrong-result-type", "wrong-finished-type", "blank-time", "relative-now", "relative-ago",
     *[f"{endpoint}-{fault}" for endpoint in ("candybars", "invocations")
       for fault in ("http", "timeout", "malformed", "trailing-junk", "two-documents",
-                    "empty", "wrong-type", "wrong-row")],
+                    "empty", "wrong-type", "wrong-row", "nul-inside", "nul-trailing")],
 ]
 
 
@@ -61,6 +61,10 @@ def inject(rig: Rig, case: str) -> None:
     elif case in ("failed-result", "literal-none-result", "literal-null-result"):
         result = {"failed-result": "fail", "literal-none-result": "none", "literal-null-result": "null"}[case]
         rig.set_invocations([fresh_inv(result=result)])
+    elif case in ("blank-time", "relative-now", "relative-ago"):
+        row = fresh_inv()
+        row["startedAt"] = {"blank-time": "   ", "relative-now": "now", "relative-ago": "0 seconds ago"}[case]
+        rig.set_invocations([row])
     elif case in ("missing-time", "invalid-time", "future-time", "wrong-time-type",
                   "missing-result", "wrong-result-type", "wrong-finished-type"):
         row = fresh_inv()
@@ -84,6 +88,18 @@ def inject(rig: Rig, case: str) -> None:
         if fault in ("http", "timeout"):
             # Valid partial body must not survive a nonzero curl exit.
             (rig.knobs / f"{endpoint}_rc").write_text("22" if fault == "http" else "28")
+        elif fault in ("nul-inside", "nul-trailing"):
+            data = p.read_bytes()
+            if fault == "nul-trailing":
+                data += b"\x00"
+            elif endpoint == "candybars":
+                data = data.replace(b"watchdog-canary", b"watchdog-\x00canary")
+            else:
+                data = data.replace(b"success", b"suc\x00cess")
+            # Rejecting control: parse the exact original bytes, no shell capture.
+            direct = subprocess.run(["jq", "-es", "."], input=data, capture_output=True, check=False)
+            assert direct.returncode != 0
+            p.write_bytes(data)
         elif fault == "malformed":
             p.write_text("BROKEN")
         elif fault == "trailing-junk":
@@ -126,6 +142,30 @@ def test_failure_suppression_stamp_and_recovery(rig: Rig, case: str) -> None:
     assert stamp.stat().st_mtime_ns > before
     assert (rig.state / "state").read_text() == "ok\n"
     assert not (rig.state / "failing").exists()
+
+
+@pytest.mark.parametrize("fractional", [False, True])
+@pytest.mark.parametrize("zone", ["Z", "+00:00", "-05:00", "+05:30"])
+@pytest.mark.parametrize("pending", [False, True])
+def test_absolute_api_timestamp_forms_stay_healthy(
+    rig: Rig, fractional: bool, zone: str, pending: bool,
+) -> None:
+    instant = datetime.now(UTC) - timedelta(seconds=30)
+    offset = {"Z": 0, "+00:00": 0, "-05:00": -300, "+05:30": 330}[zone]
+    wall = instant + timedelta(minutes=offset)
+    started = wall.strftime("%Y-%m-%dT%H:%M:%S")
+    if fractional:
+        started += wall.strftime(".%f")
+    started += zone
+    row = fresh_inv()
+    row.update(startedAt=started, result=None if pending else "success",
+               finishedAt=None if pending else started)
+    rig.set_invocations([row])
+    for _ in range(2):
+        cp = rig.run()
+        assert cp.returncode == 0, cp.stderr
+        assert rig.stamped()
+        assert rig.page_log() == ""
 
 
 def test_sender_failure_logs_attempt_not_delivery(rig: Rig) -> None:

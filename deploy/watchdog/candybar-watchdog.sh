@@ -63,12 +63,10 @@ fi
 # Only meaningful when the API answered; an unreachable API already fails
 # check 1 and a canary read would double-report the same root cause.
 if [[ "$code" == "200" ]]; then
-  # Slurp exactly one complete JSON document before consuming any fields.
-  # jq can emit a valid prefix and THEN fail on trailing junk; never use that
-  # partial output (or a partial curl response after a transport failure).
-  if ! canary_json="$("$CURL" -fsS -m 10 "$BASE_URL/candybars" 2>/dev/null)"; then
-    failures+=("canary (definitions unavailable)")
-  elif ! canary_id="$(printf '%s' "$canary_json" | "$JQ" -esr --arg n "$CANARY_NAME" '
+  # Send the original bytes straight to jq: Bash $(curl) strips raw NULs.
+  # Slurp one complete document; pipefail rejects either a failed transport
+  # (even after a valid partial body) or a parser error after a valid prefix.
+  if ! canary_id="$("$CURL" -fsS -m 10 "$BASE_URL/candybars" 2>/dev/null | "$JQ" -esr --arg n "$CANARY_NAME" '
     if length != 1 then error("expected one document") else .[0] end
     | if type != "array" then error("expected array") else . end
     | if all(.[]; type == "object" and
@@ -79,17 +77,17 @@ if [[ "$code" == "200" ]]; then
     | if length == 0 then "" elif length == 1 then .[0].id
       else error("ambiguous canary") end
     ' 2>/dev/null)"; then
-    failures+=("canary (malformed definitions response)")
+    failures+=("canary (definitions unavailable or malformed response)")
   elif [[ -z "$canary_id" ]]; then
     failures+=("canary ($CANARY_NAME not registered)")
-  elif ! inv_json="$("$CURL" -fsS -m 10 "$BASE_URL/candybars/$canary_id/invocations?limit=1" 2>/dev/null)"; then
-    failures+=("canary (invocations unavailable)")
-  elif ! inv_fields="$(printf '%s' "$inv_json" | "$JQ" -esr '
+  elif ! inv_fields="$("$CURL" -fsS -m 10 "$BASE_URL/candybars/$canary_id/invocations?limit=1" 2>/dev/null | "$JQ" -esr '
+    def api_timestamp: type == "string" and
+      test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})\\z");
     if length != 1 then error("expected one document") else .[0] end
     | if type == "object" and (.invocations | type == "array")
       then .invocations else error("expected invocations array") end
     | if all(.[]; type == "object" and
-        (.startedAt | type == "string" and length > 0) and has("result") and
+        (.startedAt | api_timestamp) and has("result") and
         (.result == null or (.result | type == "string")) and
         (.finishedAt == null or (.finishedAt | type == "string")))
       then . else error("invalid invocation row") end

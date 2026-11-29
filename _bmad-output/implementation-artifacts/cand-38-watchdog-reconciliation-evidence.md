@@ -17,10 +17,17 @@ this revision repairs demonstrated watchdog and safeguard defects:
 
 | Finding | Reproduction and candidate repair |
 |---|---|
-| F1 high: valid response + `BROKEN` stamped green | Reproduced the reviewer's unchanged adversarial test before edits (failed), then after repair (passed). Curl exit status is checked before parsing. `jq -s -e` consumes exactly one complete document and validates definition/invocation shapes before any fields are trusted. Both endpoints fail closed on trailing junk, multiple documents, wrong types, unavailable/partial responses, and missing/invalid start times. Fresh pending and startedAt wedged-run semantics remain. |
+| F1 high: valid response + `BROKEN` stamped green | Reproduced the reviewer's unchanged adversarial test before edits (failed), then after repair (passed). Curl pipes original response bytes directly into `jq -s -e`; pipeline status under `pipefail` rejects transport or parser failure before any extracted fields are consumed. Exactly one document and expected shapes are required. Fresh pending and startedAt wedged-run semantics remain. |
 | F2 high: gate missed legal manifests | Reproduced the reviewer's hidden singleton test before edits (failed), after repair (passed). Gate now imports the **actual** `candybar.project.load_file` loader; scans hidden/unignored legacy, aggregate, singleton and implicit-file-name definitions plus JSON registration names. Legal single quotes/table-key quoting and JSON escapes are parsed, not approximated by regex. Missing scanner or parse/loader errors are non-green. |
 | F3: unsupported coverage claims | Original API failure knob broke definitions first, never reaching invocations; only healthz repeated failures, executor recovery, and fresh-no-stamp failure were asserted. Updated harness uses independent endpoint exits and request traces. Committed parameterized regressions now seed a prior stamp, repeat every failure three times, check unchanged mtime, recover twice, and assert one DOWN/one RECOVERED. Sender-failure and atomic-write sensitivity regressions added. |
 | F4: live paging claim | Corrected spec pointer and this evidence: live healthy observations do **not** prove pages arrived. Historical drill assertions, source inspection, isolated committed tests and scratch probes are labeled separately below. |
+| R1 high, re-review of 1f552d1: Bash stripped raw NUL corruption | Reproduced all four NUL cases before repair. Raw bodies no longer enter Bash variables: a direct curl→jq pipe validates original bytes with `pipefail` retaining both statuses. Internal/trailing raw NUL on both endpoints now fails; direct jq rejection of the same bytes is a committed control. No stripping or temporary response files. |
+| R2 medium, re-review of 1f552d1: GNU date rebased relative inputs | Reproduced whitespace, `now`, `0 seconds ago` before repair. jq requires a complete absolute API timestamp (`YYYY-MM-DDTHH:MM:SS[.fraction](Z|±HH:MM)`) before date conversion. All three malformed inputs now fail. Sixteen positive combinations preserve seconds/fractional, Z/zero/negative/positive offset and success/pending forms. |
+
+The unchanged follow-up reviewer file first produced **7 failed, 3 passed**
+on 1f552d1. Its 10 cases and the original two reviewer repros all pass after
+this bounded source/test repair. F2–F4 and AC7's missing-proof fallback were
+accepted by the re-review; no gate, policy or live-runtime expansion was made.
 
 Existing delivery source handles:
 - **ef68bc2**: watchdog units/script/installer, canary and AD-22 gate.
@@ -64,10 +71,15 @@ executor status is still checked independently.
 The candidate validates complete response bodies and expected shapes before
 consuming fields: definitions must be one array of objects with name/id;
 invocations must be one object containing an array of invocation objects
-with string start time and an explicit null-or-string result. Failed curl
-status discards even usable partial bytes. Empty/malformed/wrong-type data
-cannot advance the stamp. Dates that are missing, unparseable or future fail;
-start age >180s fails. Result `success` or a genuinely null (pending) result
+with an absolute API start timestamp and an explicit null-or-string result.
+Raw response bytes pipe directly into jq; `pipefail` rejects either curl or
+parser failure, even if a prefix could produce usable fields. No raw body
+enters a lossy Bash variable. Empty/malformed/wrong-type data and internal/
+trailing raw NUL cannot advance the stamp. Start timestamps must match the
+absolute API shape before GNU date conversion: whitespace and relative
+expressions fail rather than becoming the observation time. Missing,
+unparseable or future dates fail; start age >180s fails. Result `success`
+or a genuinely null (pending) result
 may pass only while fresh; strings `"none"`/`"null"` are not pending.
 
 **Frozen wording reconciliation:** frozen intent says “finished within 3
@@ -80,14 +92,17 @@ success proves AC4. This revision does not revert the accepted guard.
 Committed tests:
 - `tests/test_watchdog.py`: original 12 tests retained, corrected endpoint
   failure seam; real jq/date, private curl/systemctl/ntfy/state.
-- `tests/test_watchdog_regressions.py`: **33 failure cases**, each with
+- `tests/test_watchdog_regressions.py`: **40 failure cases**, each with
   all-green setup, pre-existing stamp aged to a fixed nanosecond mtime,
   three failing runs then two healthy runs. Includes HTTP error and curl
   timeout exit 28 with no network; endpoint-specific HTTP/timeout exits even
   after valid partial body; malformed JSON, trailing junk, multiple documents,
-  empty/wrong-type/wrong-row bodies on **both** endpoints; absent canary/rows;
-  timestamp/result errors; stale/wedged rows; inactive executor. Invocation
+  empty/wrong-type/wrong-row bodies and internal/trailing raw NUL on **both**
+  endpoints; absent canary/rows; timestamp/result errors including whitespace
+  and relative-date inputs; stale/wedged rows; inactive executor. Invocation
   endpoint request counts prove these cases actually reached that endpoint.
+- Sixteen positive timestamp cases preserve success/pending across seconds
+  and fractional forms with `Z`, `+00:00`, `-05:00`, `+05:30` offsets.
 - Same file: sender-failure log contract and positive atomic replacement test
   plus two direct-write negative mutations (AC5).
 
@@ -118,7 +133,7 @@ and not a deployment receipt for the revised candidate.
 ## AC5 — Isolated transition, stamp and atomic-state regressions
 
 `test_failure_suppression_stamp_and_recovery` asserts for **every** one of the
-33 injected failures: normal exit 0; one DOWN attempt naming healthz/canary/
+40 injected failures: normal exit 0; one DOWN attempt naming healthz/canary/
 executor across three failing runs; seeded stamp mtime unchanged; state fail;
 one RECOVERED across two healthy runs; stamp advances; failing file removed.
 The existing healthy and fresh-pending tests assert silence.
@@ -192,13 +207,14 @@ the production scheduler merely to refresh ticket evidence.
 
 ## AC8 — Updated candidate verification
 
-Final source/test candidate checks (2026-11-29; full suite after the final
-fixture additions, docs-only evidence edits afterward):
+Final source/test candidate checks (2026-11-29; full suite after the R1/R2
+byte-preserving pipe and absolute timestamp regressions, docs-only evidence
+edits afterward). Gate/CI and previously accepted F2–F4 remain unchanged:
 
 | Check | Actual result |
 |---|---|
-| Focused: `uv run pytest -q -p no:cacheprovider tests/test_watchdog.py tests/test_watchdog_regressions.py tests/test_watchdog_gate.py` plus reviewer's unchanged `test_adversarial.py` | **64 passed**, 10.48s: 62 committed tests + 2 independent scratch repro tests |
-| Full: `heavy uv run pytest -q -p no:cacheprovider` | exit **1**, **2244 passed, 81 skipped, 10 failed**, 99.95s; failure identities identical to exact base |
+| Focused: `uv run pytest -q -p no:cacheprovider tests/test_watchdog.py tests/test_watchdog_regressions.py tests/test_watchdog_gate.py` plus both reviewers' unchanged `test_adversarial.py` / `test_followup_adversarial.py` | **97 passed**, 13.67s: 85 committed tests + 12 independent scratch repro/control tests |
+| Full: `heavy uv run pytest -q -p no:cacheprovider` | exit **1**, **2267 passed, 81 skipped, 10 failed**, 101.30s; failure identities identical to exact base |
 | Exact baseline failure selection, main a2e85880d28148f7e2b562144df69c123ccd4863 before/after | **57 passed, 10 failed**, 2.95s (`test_cand50_repairs.py` ×6, `test_context_sync.py` ×3, `test_scheduling_policy.py` ×1); same failures as candidate, outside owned paths |
 | `uv run ruff check` on all owned Python files | exit **0**, All checks passed |
 | Full `uv run ruff check . --output-format json` | exit **1**, **103 diagnostics**; compared normalized file/code/line/message identities to exact-base output: all equal (not just counts) |
@@ -220,10 +236,19 @@ Doctor findings retained, not fixed/silenced:
 Retrievable scratch receipts (profile scratch is temporary; durable results
 and failure identities are transcribed above):
 `/home/delorenj/.hermes/profiles/candybar-pm/cache/scratch/`
-- `cand38-revision-final-pytest.log` (full updated candidate)
-- `cand38-revision-baseline-pytest.log` (exact-base failing selections)
+- `cand38-r2-full-pytest.log` (full R1/R2-repaired candidate; supersedes
+  `cand38-revision-final-pytest.log` from 1f552d1)
+- `cand38-r2-before.log` (unchanged follow-up tests: 7 failed, 3 passed
+  before this repair)
+- `cand38-r2-ruff.json` (latest 103 diagnostics, identities equal to exact
+  base receipt `cand38-revision-baseline-ruff.json`)
+- `cand38-r2-doctor.json` (fresh actual main-checkout host audit, same findings)
+- `cand38-independent-1f552d1/{test_followup_adversarial.py,review-summary.json}`
+  (unchanged follow-up re-review sources; all 10 tests now pass)
+- `cand38-revision-baseline-pytest.log` (prior exact-base failing selections;
+  same failure identities in this full run, no new failures)
 - `cand38-revision-ruff.json`, `cand38-revision-baseline-ruff.json`
-- `cand38-revision-doctor.json` (actual main-checkout host audit)
+- `cand38-revision-doctor.json` (previous actual main-checkout host audit)
 - `cand38-independent-c2444bb/{review_probes.py,test_adversarial.py,atomic_sensitivity.py}`:
   independent review reproduction sources and logs. The unchanged two-test
   adversarial selection failed before repair and passed after repair;
