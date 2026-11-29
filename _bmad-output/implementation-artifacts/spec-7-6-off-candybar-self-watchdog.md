@@ -71,6 +71,17 @@ context:
 
 ## Verification
 
+**Reconciliation update (CAND-38, 2026-11-29):** full acceptance
+reconciliation evidence lives in
+`_bmad-output/implementation-artifacts/cand-38-watchdog-reconciliation-evidence.md`.
+The frozen intent's "finished within 3 minutes" canary wording is reconciled
+there with the accepted reviewed behavior (freshness counted from the newest
+row's `startedAt`, wedged rows older than 180 s fail): the frozen text is
+preserved, and the reconciliation note documents the accepted implementation
+rather than rewriting intent. Live readbacks on 2026-11-29 confirmed the
+timer, canary, paging behavior, infra-doctor backstop and current healthy
+state without re-running a disruptive drill.
+
 **Commands:**
 - `uv run pytest -q` -- expected: existing suite green plus the watchdog script tests
 - `systemctl --user list-timers candybar-watchdog.timer` -- active, 2-min cadence
