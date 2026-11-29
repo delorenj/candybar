@@ -86,6 +86,12 @@ context:
   Wiki-only rollback replaced that header with `ROLLED BACK 2026-10-26`, `this timer is the live scheduler again`, and `Keep it enabled until a later ledger cutover succeeds`.
   Applied to `/home/delorenj/code/DeLoDocs/Projects/project-fuckudeer/scripts/systemd/honda-hunt-daily-check.timer` (sha256 `dd4b6353…79716`) and `/home/delorenj/code/DeLoDocs/_vault/Workflows/systemd/delodocs-wiki-self-tuning-weekly.timer` (initial sha256 `99624124…091e`); after rollback the wiki timer header was changed to `ROLLED BACK / this timer is the live scheduler again` (sha256 `2787fc74…4a4f2`). Full current hashes are in the ledger's `source_of_truth.commit` as `nogit-sha256:` tokens.
 
+## Current reconciliation — CAND-48 (2026-11-29)
+
+The October implementation and its original intent above remain historical, **not current acceptance**. Read-only current joins and explicit gaps are in [`deploy/migration/evidence/cand-48-reconciliation-20261129.md`](../../deploy/migration/evidence/cand-48-reconciliation-20261129.md). Three Foundry/pr-crusher registrations are presently enabled with inactive native timers and recent scheduled terminal successes. Honda Hunt is owner-decommissioned (disabled/archived); do not recreate. The wiki ledger still says `cutover`, but API says disabled/archived, the native timer and service are absent, and its first scheduled result failed on a missing wiki script rather than the older Hermes timeout. It is **paused/archived, not verified or operating**. The historical line 76 account of wiki rollback and lines 78/86–87 usage/hash describe the 2026-10-26 snapshot only; the later 2026-11-01 cutover and 2026-11-26 DeLoDocs source deletion supersede the implied current source state. The newer forge `0 */2 * * *` cadence is corroborated by Lost Things Forge source; do not restore the original daily cadence.
+
+The historical `native_failing` first-fire acceptance does not prove equivalent failure semantics; current successful invocations do not by themselves prove external effects or alert delivery. No live operations or ledger modifications were authorized on this read-only checkpoint. CAND-50/DeLoDocs owner disposition, effect and native-baseline joins, independent reviews and full-suite gate triage remain open. The durable branch is a review **candidate**, not completion.
+
 ## Spec Change Log
 
 ## Review Triage Log
