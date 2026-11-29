@@ -612,4 +612,3 @@ def test_required_rollback_paths_exist_in_independent_sources():
         source = INTELLIFORIA / f"infra/{owner}/systemd/{name}.timer"
         # Compare active timer directives, not old explanatory comments.
         assert _active_directives(Path(expected).read_text()) == _active_directives(source.read_text())
-
