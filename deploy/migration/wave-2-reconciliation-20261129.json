@@ -1,0 +1,1362 @@
+{
+  "observedAt": "2026-11-29T08:18:55.089067+00:00",
+  "base": "e72d36bd83da387679e1f4a96f5c278ef03853b9",
+  "jobs": [
+    {
+      "name": "bloodbank-agent-hooks-health",
+      "ledgerId": "systemd:bloodbank-agent-hooks-health.timer",
+      "historicalVerification": {
+        "invocation_id": "b43cf1ab-fdff-5161-8a87-dd702d9dbd6e",
+        "result": "success",
+        "at": "2026-10-26T17:35:03.861867Z"
+      },
+      "definition": {
+        "id": "01a17946-6d72-7091-8c78-aedca4bb4b29",
+        "name": "bloodbank-agent-hooks-health",
+        "schedule": "*/5 * * * *",
+        "timezone": "UTC",
+        "enabled": true,
+        "archived": false
+      },
+      "runner": {
+        "runner": {
+          "kind": "systemd",
+          "unit": "bloodbank-agent-hooks-health.service"
+        },
+        "entrypoint": null
+      },
+      "nextRows": [
+        {
+          "candybarId": "01a17946-6d72-7091-8c78-aedca4bb4b29",
+          "name": "bloodbank-agent-hooks-health",
+          "schedule": "*/5 * * * *",
+          "fireTime": "2026-11-29T08:20:00+00:00",
+          "state": "upcoming",
+          "skipped": false,
+          "noise": false
+        },
+        {
+          "candybarId": "01a17946-6d72-7091-8c78-aedca4bb4b29",
+          "name": "bloodbank-agent-hooks-health",
+          "schedule": "*/5 * * * *",
+          "fireTime": "2026-11-29T08:25:00+00:00",
+          "state": "upcoming",
+          "skipped": false,
+          "noise": false
+        },
+        {
+          "candybarId": "01a17946-6d72-7091-8c78-aedca4bb4b29",
+          "name": "bloodbank-agent-hooks-health",
+          "schedule": "*/5 * * * *",
+          "fireTime": "2026-11-29T08:30:00+00:00",
+          "state": "upcoming",
+          "skipped": false,
+          "noise": false
+        }
+      ],
+      "historicalReceipt": {
+        "id": "b43cf1ab-fdff-5161-8a87-dd702d9dbd6e",
+        "candybarId": "01a17946-6d72-7091-8c78-aedca4bb4b29",
+        "trigger": "scheduled",
+        "tickId": "tick:29883935",
+        "idempotencyKey": "candybar:01a17946-6d72-7091-8c78-aedca4bb4b29:tick:tick:29883935",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "startedAt": "2026-10-26T17:35:00.192426+00:00",
+        "finishedAt": "2026-10-26T17:35:03.861867+00:00",
+        "runtimeMs": 3664,
+        "memoryPeakBytes": 195489792,
+        "cpuLoad": 14.5779,
+        "cpuSeconds": null,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null
+      },
+      "currentReceipt": {
+        "id": "0215add3-9ff3-552d-bc69-189308ea2256",
+        "candybarId": "01a17946-6d72-7091-8c78-aedca4bb4b29",
+        "trigger": "scheduled",
+        "tickId": "tick:29932335",
+        "idempotencyKey": "candybar:01a17946-6d72-7091-8c78-aedca4bb4b29:tick:tick:29932335",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "startedAt": "2026-11-29T08:15:00.349816+00:00",
+        "finishedAt": "2026-11-29T08:15:05.881708+00:00",
+        "runtimeMs": 5525,
+        "memoryPeakBytes": 211283968,
+        "cpuLoad": 0.8986,
+        "cpuSeconds": 4.964952,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null
+      },
+      "timerShow": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "show",
+          "bloodbank-agent-hooks-health.timer",
+          "-p",
+          "LoadState",
+          "-p",
+          "ActiveState",
+          "-p",
+          "UnitFileState",
+          "-p",
+          "NextElapseUSecRealtime"
+        ],
+        "exit": 0,
+        "stdout": "NextElapseUSecRealtime=\nLoadState=loaded\nActiveState=inactive\nUnitFileState=disabled\n",
+        "stderr": ""
+      },
+      "isEnabled": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "is-enabled",
+          "bloodbank-agent-hooks-health.timer"
+        ],
+        "exit": 1,
+        "stdout": "disabled\n",
+        "stderr": ""
+      },
+      "isActive": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "is-active",
+          "bloodbank-agent-hooks-health.timer"
+        ],
+        "exit": 3,
+        "stdout": "inactive\n",
+        "stderr": ""
+      },
+      "enablingLink": false,
+      "serviceShow": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "show",
+          "bloodbank-agent-hooks-health.service",
+          "-p",
+          "FragmentPath",
+          "-p",
+          "OnFailure",
+          "-p",
+          "Result",
+          "-p",
+          "ExecMainStatus",
+          "-p",
+          "InvocationID",
+          "-p",
+          "ExecMainStartTimestamp",
+          "-p",
+          "ExecMainExitTimestamp"
+        ],
+        "exit": 0,
+        "stdout": "Result=success\nExecMainStartTimestamp=Sun 2026-11-29 03:15:05 EST\nExecMainExitTimestamp=Sun 2026-11-29 03:15:05 EST\nExecMainStatus=0\nOnFailure=\nFragmentPath=/home/delorenj/.config/systemd/user/bloodbank-agent-hooks-health.service\nInvocationID=55437aa6d73049659fa617d304d0eb7d\n",
+        "stderr": ""
+      },
+      "journalWindow": {
+        "since": "2026-11-29T08:15:00.349816+00:00",
+        "until": "2026-11-29T08:15:06.881708+00:00",
+        "lineCount": 8,
+        "selectedLines": [
+          "2026-11-29T03:15:00.424286-05:00 big-chungus systemd[4333]: Starting bloodbank-agent-hooks-health.service - Bloodbank agent-hooks health \u2192 Holocene (config validation + live hook telemetry)...",
+          "2026-11-29T03:15:00.614692-05:00 big-chungus mise[787927]: [health:hooks] $ BLOODBANK_ENABLED=false TOOLING_REDIS_URL=${TOOLING_REDIS_URL:\u2026",
+          "2026-11-29T03:15:05.545537-05:00 big-chungus mise[787927]: hook-health: wrote holocene:tooling:stat:agent-hook-tests (status=critical)",
+          "2026-11-29T03:15:05.545537-05:00 big-chungus mise[787927]: hook-health: wrote artifact /home/delorenj/code/33GOD/bloodbank/_bmad_output/evidence/health/agent-hook-tests.json",
+          "2026-11-29T03:15:05.759627-05:00 big-chungus mise[794667]: [health:hook-telemetry] $ python3 services/agent-hooks/health/hook_telemetry.py",
+          "2026-11-29T03:15:05.862677-05:00 big-chungus mise[794667]: hook-telemetry: critical \u2014 22 live, 8 silent, 17 quiet, 36 unknown",
+          "2026-11-29T03:15:05.873639-05:00 big-chungus systemd[4333]: Finished bloodbank-agent-hooks-health.service - Bloodbank agent-hooks health \u2192 Holocene (config validation + live hook telemetry).",
+          "2026-11-29T03:15:05.873769-05:00 big-chungus systemd[4333]: bloodbank-agent-hooks-health.service: Consumed 4.964s CPU time, 201.4M memory peak."
+        ]
+      },
+      "recoverySourceExists": true
+    },
+    {
+      "name": "candystore-project-sync",
+      "ledgerId": "systemd:candystore-project-sync.timer",
+      "historicalVerification": {
+        "invocation_id": "78e74741-868d-5002-8bef-79a1adc38853",
+        "result": "success",
+        "at": "2026-10-26T18:05:05.634700Z"
+      },
+      "definition": {
+        "id": "01a1794c-ef7e-74e7-8084-c8d82bf70093",
+        "name": "candystore-project-sync",
+        "schedule": "5 * * * *",
+        "timezone": "UTC",
+        "enabled": true,
+        "archived": false
+      },
+      "runner": {
+        "runner": {
+          "kind": "systemd",
+          "unit": "candystore-project-sync.service"
+        },
+        "entrypoint": null
+      },
+      "nextRows": [
+        {
+          "candybarId": "01a1794c-ef7e-74e7-8084-c8d82bf70093",
+          "name": "candystore-project-sync",
+          "schedule": "5 * * * *",
+          "fireTime": "2026-11-29T09:05:00+00:00",
+          "state": "upcoming",
+          "skipped": false,
+          "noise": false
+        }
+      ],
+      "historicalReceipt": {
+        "id": "78e74741-868d-5002-8bef-79a1adc38853",
+        "candybarId": "01a1794c-ef7e-74e7-8084-c8d82bf70093",
+        "trigger": "scheduled",
+        "tickId": "tick:29883965",
+        "idempotencyKey": "candybar:01a1794c-ef7e-74e7-8084-c8d82bf70093:tick:tick:29883965",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "startedAt": "2026-10-26T18:05:00.135837+00:00",
+        "finishedAt": "2026-10-26T18:05:05.634700+00:00",
+        "runtimeMs": 5494,
+        "memoryPeakBytes": 70053888,
+        "cpuLoad": 0.0625,
+        "cpuSeconds": null,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null
+      },
+      "currentReceipt": {
+        "id": "aebc5d96-c874-5cd7-bfce-ca5f04b8ea98",
+        "candybarId": "01a1794c-ef7e-74e7-8084-c8d82bf70093",
+        "trigger": "scheduled",
+        "tickId": "tick:29932325",
+        "idempotencyKey": "candybar:01a1794c-ef7e-74e7-8084-c8d82bf70093:tick:tick:29932325",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "startedAt": "2026-11-29T08:05:00.113526+00:00",
+        "finishedAt": "2026-11-29T08:05:00.874311+00:00",
+        "runtimeMs": 755,
+        "memoryPeakBytes": 76468224,
+        "cpuLoad": 0.6552,
+        "cpuSeconds": 0.494673,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null
+      },
+      "timerShow": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "show",
+          "candystore-project-sync.timer",
+          "-p",
+          "LoadState",
+          "-p",
+          "ActiveState",
+          "-p",
+          "UnitFileState",
+          "-p",
+          "NextElapseUSecRealtime"
+        ],
+        "exit": 0,
+        "stdout": "NextElapseUSecRealtime=\nLoadState=not-found\nActiveState=inactive\nUnitFileState=\n",
+        "stderr": ""
+      },
+      "isEnabled": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "is-enabled",
+          "candystore-project-sync.timer"
+        ],
+        "exit": 4,
+        "stdout": "not-found\n",
+        "stderr": ""
+      },
+      "isActive": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "is-active",
+          "candystore-project-sync.timer"
+        ],
+        "exit": 4,
+        "stdout": "inactive\n",
+        "stderr": ""
+      },
+      "enablingLink": false,
+      "serviceShow": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "show",
+          "candystore-project-sync.service",
+          "-p",
+          "FragmentPath",
+          "-p",
+          "OnFailure",
+          "-p",
+          "Result",
+          "-p",
+          "ExecMainStatus",
+          "-p",
+          "InvocationID",
+          "-p",
+          "ExecMainStartTimestamp",
+          "-p",
+          "ExecMainExitTimestamp"
+        ],
+        "exit": 0,
+        "stdout": "Result=success\nExecMainStartTimestamp=Sun 2026-11-29 03:05:00 EST\nExecMainExitTimestamp=Sun 2026-11-29 03:05:00 EST\nExecMainStatus=0\nOnFailure=\nFragmentPath=/home/delorenj/.config/systemd/user/candystore-project-sync.service\nInvocationID=35143ab47adf4d92adb4defdd74ad967\n",
+        "stderr": ""
+      },
+      "journalWindow": {
+        "since": "2026-11-29T08:05:00.113526+00:00",
+        "until": "2026-11-29T08:05:01.874311+00:00",
+        "lineCount": 17,
+        "selectedLines": [
+          "2026-11-29T03:05:00.163092-05:00 big-chungus systemd[4333]: Starting candystore-project-sync.service - CandyStore project:sync (pjangler registry -> projects, project_alias, project_dir_map)...",
+          "2026-11-29T03:05:00.848980-05:00 big-chungus python[354781]: project:sync {'directories': 1997, 'resolved': 1685, 'unresolved': 312, 'events_resolved': 1614690, 'events_unresolved': 161547, 'map_rows': 1997, 'map_resolved': 1685, 'aliases': 77}",
+          "2026-11-29T03:05:00.854920-05:00 big-chungus python[354781]: 1997 directories: 1685 resolved, 312 unresolved",
+          "2026-11-29T03:05:00.854920-05:00 big-chungus python[354781]: 90.91% of 1,776,237 placed events resolve to a registry project",
+          "2026-11-29T03:05:00.867446-05:00 big-chungus systemd[4333]: Finished candystore-project-sync.service - CandyStore project:sync (pjangler registry -> projects, project_alias, project_dir_map).",
+          "2026-11-29T03:05:00.867583-05:00 big-chungus systemd[4333]: candystore-project-sync.service: Consumed 494ms CPU time, 72.9M memory peak."
+        ]
+      },
+      "recoverySourceExists": true
+    },
+    {
+      "name": "holocene-pad-roster",
+      "ledgerId": "systemd:holocene-pad-roster.timer",
+      "historicalVerification": {
+        "invocation_id": "2dbcf9e2-159a-5743-99cb-93c2c1a92f3c",
+        "result": "success",
+        "at": "2026-10-26T17:36:01.521812Z"
+      },
+      "definition": {
+        "id": "01a17947-3ec2-7286-84ea-41f2ee8ba9ee",
+        "name": "holocene-pad-roster",
+        "schedule": "*/2 * * * *",
+        "timezone": "UTC",
+        "enabled": true,
+        "archived": false
+      },
+      "runner": {
+        "runner": {
+          "kind": "systemd",
+          "unit": "holocene-pad-roster.service"
+        },
+        "entrypoint": null
+      },
+      "nextRows": [
+        {
+          "candybarId": "01a17947-3ec2-7286-84ea-41f2ee8ba9ee",
+          "name": "holocene-pad-roster",
+          "schedule": "*/2 * * * *",
+          "fireTime": "2026-11-29T08:18:00+00:00",
+          "state": "past",
+          "lastResult": "success",
+          "skipped": false,
+          "noise": false
+        },
+        {
+          "candybarId": "01a17947-3ec2-7286-84ea-41f2ee8ba9ee",
+          "name": "holocene-pad-roster",
+          "schedule": "*/2 * * * *",
+          "fireTime": "2026-11-29T08:20:00+00:00",
+          "state": "upcoming",
+          "skipped": false,
+          "noise": false
+        },
+        {
+          "candybarId": "01a17947-3ec2-7286-84ea-41f2ee8ba9ee",
+          "name": "holocene-pad-roster",
+          "schedule": "*/2 * * * *",
+          "fireTime": "2026-11-29T08:22:00+00:00",
+          "state": "upcoming",
+          "skipped": false,
+          "noise": false
+        }
+      ],
+      "historicalReceipt": {
+        "id": "2dbcf9e2-159a-5743-99cb-93c2c1a92f3c",
+        "candybarId": "01a17947-3ec2-7286-84ea-41f2ee8ba9ee",
+        "trigger": "scheduled",
+        "tickId": "tick:29883936",
+        "idempotencyKey": "candybar:01a17947-3ec2-7286-84ea-41f2ee8ba9ee:tick:tick:29883936",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "startedAt": "2026-10-26T17:36:00.056792+00:00",
+        "finishedAt": "2026-10-26T17:36:01.521812+00:00",
+        "runtimeMs": 1461,
+        "memoryPeakBytes": 18432000,
+        "cpuLoad": 0.9778,
+        "cpuSeconds": null,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null
+      },
+      "currentReceipt": {
+        "id": "664d6223-db8b-5efc-99b5-b0f7a5731fdc",
+        "candybarId": "01a17947-3ec2-7286-84ea-41f2ee8ba9ee",
+        "trigger": "scheduled",
+        "tickId": "tick:29932338",
+        "idempotencyKey": "candybar:01a17947-3ec2-7286-84ea-41f2ee8ba9ee:tick:tick:29932338",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "startedAt": "2026-11-29T08:18:00.023615+00:00",
+        "finishedAt": "2026-11-29T08:18:04.688396+00:00",
+        "runtimeMs": 4660,
+        "memoryPeakBytes": 126689280,
+        "cpuLoad": 0.7546,
+        "cpuSeconds": 3.51662,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null
+      },
+      "timerShow": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "show",
+          "holocene-pad-roster.timer",
+          "-p",
+          "LoadState",
+          "-p",
+          "ActiveState",
+          "-p",
+          "UnitFileState",
+          "-p",
+          "NextElapseUSecRealtime"
+        ],
+        "exit": 0,
+        "stdout": "NextElapseUSecRealtime=\nLoadState=not-found\nActiveState=inactive\nUnitFileState=\n",
+        "stderr": ""
+      },
+      "isEnabled": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "is-enabled",
+          "holocene-pad-roster.timer"
+        ],
+        "exit": 4,
+        "stdout": "not-found\n",
+        "stderr": ""
+      },
+      "isActive": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "is-active",
+          "holocene-pad-roster.timer"
+        ],
+        "exit": 4,
+        "stdout": "inactive\n",
+        "stderr": ""
+      },
+      "enablingLink": false,
+      "serviceShow": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "show",
+          "holocene-pad-roster.service",
+          "-p",
+          "FragmentPath",
+          "-p",
+          "OnFailure",
+          "-p",
+          "Result",
+          "-p",
+          "ExecMainStatus",
+          "-p",
+          "InvocationID",
+          "-p",
+          "ExecMainStartTimestamp",
+          "-p",
+          "ExecMainExitTimestamp"
+        ],
+        "exit": 0,
+        "stdout": "Result=success\nExecMainStartTimestamp=Sun 2026-11-29 03:18:00 EST\nExecMainExitTimestamp=Sun 2026-11-29 03:18:04 EST\nExecMainStatus=0\nOnFailure=\nFragmentPath=/home/delorenj/.config/systemd/user/holocene-pad-roster.service\nInvocationID=5557ce82febe40bcbc741e5a84c80d1c\n",
+        "stderr": ""
+      },
+      "journalWindow": {
+        "since": "2026-11-29T08:18:00.023615+00:00",
+        "until": "2026-11-29T08:18:05.688396+00:00",
+        "lineCount": 5,
+        "selectedLines": [
+          "2026-11-29T03:18:00.039201-05:00 big-chungus systemd[4333]: Starting holocene-pad-roster.service - Holocene Agent Pad roster (routable agents, most recently talked to first, avatars from Holocene)...",
+          "2026-11-29T03:18:04.672800-05:00 big-chungus python3[923985]: {\"event\":\"roster_written\",\"path\":\"/home/delorenj/.local/share/holocene-auto/pad-roster/roster.json\",\"agents\":61,\"with_avatar\":39,\"skipped\":[\"pile-of-dumb-things-pm\",\"bennett\",\"tolt-director\"]}",
+          "2026-11-29T03:18:04.672800-05:00 big-chungus python3[923985]: {\"event\":\"avatar_missing\",\"level\":\"warn\",\"agents\":[\"infra-specialist\",\"n8n-specialist\",\"milkshake-pm\",\"pilot-pm\",\"joe-pesci\",\"morgan-finance\",\"earshot-pm\",\"33god-art-director\",\"steve-jobs\",\"storefront-pm\",\"arnold-communications\",\"lasertoast-studios-pm\",\"candybar-pm\",\"dresscode-pm\",\"genesis-pm\",\"heyma-obsidian-pm\",\"mobile-deploy-hub-pm\",\"phonograph-pm\",\"shortwave-pm\",\"naipkins-pm\",\"delodocs-pm\",\"srvls-pm\"],\"fix\":\"set one at https://holocene.delo.sh/settings (or the hermes-project-avatar skill)\"}",
+          "2026-11-29T03:18:04.682693-05:00 big-chungus systemd[4333]: Finished holocene-pad-roster.service - Holocene Agent Pad roster (routable agents, most recently talked to first, avatars from Holocene).",
+          "2026-11-29T03:18:04.682851-05:00 big-chungus systemd[4333]: holocene-pad-roster.service: Consumed 3.516s CPU time, 120.8M memory peak."
+        ]
+      },
+      "recoverySourceExists": true
+    },
+    {
+      "name": "hermes-single-install-guard",
+      "ledgerId": "systemd:hermes-single-install-guard.timer",
+      "historicalVerification": {
+        "invocation_id": "6dfcb340-9451-528c-9e20-5b4b693bd9f8",
+        "result": "success",
+        "at": "2026-10-26T17:45:01.206542Z"
+      },
+      "definition": {
+        "id": "01a1794a-6458-74f6-8a3a-9520331b09a9",
+        "name": "hermes-single-install-guard",
+        "schedule": "*/15 * * * *",
+        "timezone": "UTC",
+        "enabled": true,
+        "archived": false
+      },
+      "runner": {
+        "runner": {
+          "kind": "systemd",
+          "unit": "hermes-single-install-guard.service"
+        },
+        "entrypoint": null
+      },
+      "nextRows": [
+        {
+          "candybarId": "01a1794a-6458-74f6-8a3a-9520331b09a9",
+          "name": "hermes-single-install-guard",
+          "schedule": "*/15 * * * *",
+          "fireTime": "2026-11-29T08:30:00+00:00",
+          "state": "upcoming",
+          "skipped": false,
+          "noise": false
+        },
+        {
+          "candybarId": "01a1794a-6458-74f6-8a3a-9520331b09a9",
+          "name": "hermes-single-install-guard",
+          "schedule": "*/15 * * * *",
+          "fireTime": "2026-11-29T08:45:00+00:00",
+          "state": "upcoming",
+          "skipped": false,
+          "noise": false
+        },
+        {
+          "candybarId": "01a1794a-6458-74f6-8a3a-9520331b09a9",
+          "name": "hermes-single-install-guard",
+          "schedule": "*/15 * * * *",
+          "fireTime": "2026-11-29T09:00:00+00:00",
+          "state": "upcoming",
+          "skipped": false,
+          "noise": false
+        }
+      ],
+      "historicalReceipt": {
+        "id": "6dfcb340-9451-528c-9e20-5b4b693bd9f8",
+        "candybarId": "01a1794a-6458-74f6-8a3a-9520331b09a9",
+        "trigger": "scheduled",
+        "tickId": "tick:29883945",
+        "idempotencyKey": "candybar:01a1794a-6458-74f6-8a3a-9520331b09a9:tick:tick:29883945",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "startedAt": "2026-10-26T17:45:00.187663+00:00",
+        "finishedAt": "2026-10-26T17:45:01.206542+00:00",
+        "runtimeMs": 1007,
+        "memoryPeakBytes": 16678912,
+        "cpuLoad": 0.3585,
+        "cpuSeconds": null,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null
+      },
+      "currentReceipt": {
+        "id": "a8301b5d-0940-54e2-af14-4ccdbcffb9fa",
+        "candybarId": "01a1794a-6458-74f6-8a3a-9520331b09a9",
+        "trigger": "scheduled",
+        "tickId": "tick:29932335",
+        "idempotencyKey": "candybar:01a1794a-6458-74f6-8a3a-9520331b09a9:tick:tick:29932335",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "startedAt": "2026-11-29T08:15:00.383888+00:00",
+        "finishedAt": "2026-11-29T08:15:01.219794+00:00",
+        "runtimeMs": 828,
+        "memoryPeakBytes": 17895424,
+        "cpuLoad": 0.7722,
+        "cpuSeconds": 0.639358,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null
+      },
+      "timerShow": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "show",
+          "hermes-single-install-guard.timer",
+          "-p",
+          "LoadState",
+          "-p",
+          "ActiveState",
+          "-p",
+          "UnitFileState",
+          "-p",
+          "NextElapseUSecRealtime"
+        ],
+        "exit": 0,
+        "stdout": "NextElapseUSecRealtime=\nLoadState=not-found\nActiveState=inactive\nUnitFileState=\n",
+        "stderr": ""
+      },
+      "isEnabled": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "is-enabled",
+          "hermes-single-install-guard.timer"
+        ],
+        "exit": 4,
+        "stdout": "not-found\n",
+        "stderr": ""
+      },
+      "isActive": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "is-active",
+          "hermes-single-install-guard.timer"
+        ],
+        "exit": 4,
+        "stdout": "inactive\n",
+        "stderr": ""
+      },
+      "enablingLink": false,
+      "serviceShow": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "show",
+          "hermes-single-install-guard.service",
+          "-p",
+          "FragmentPath",
+          "-p",
+          "OnFailure",
+          "-p",
+          "Result",
+          "-p",
+          "ExecMainStatus",
+          "-p",
+          "InvocationID",
+          "-p",
+          "ExecMainStartTimestamp",
+          "-p",
+          "ExecMainExitTimestamp"
+        ],
+        "exit": 0,
+        "stdout": "Result=success\nExecMainStartTimestamp=Sun 2026-11-29 03:15:00 EST\nExecMainExitTimestamp=Sun 2026-11-29 03:15:01 EST\nExecMainStatus=0\nOnFailure=\nFragmentPath=/home/delorenj/.config/systemd/user/hermes-single-install-guard.service\nInvocationID=150e5e8e51e540b28fdf794b4bf1dd0d\n",
+        "stderr": ""
+      },
+      "journalWindow": {
+        "since": "2026-11-29T08:15:00.383888+00:00",
+        "until": "2026-11-29T08:15:02.219794+00:00",
+        "lineCount": 54,
+        "selectedLines": [
+          "2026-11-29T03:15:00.458716-05:00 big-chungus systemd[4333]: Starting hermes-single-install-guard.service - Hermes drift guard: every consumer resolves to ONE install and ONE history...",
+          "2026-11-29T03:15:01.201774-05:00 big-chungus python3[788048]: hermes-single-install: OK",
+          "2026-11-29T03:15:01.210489-05:00 big-chungus systemd[4333]: Finished hermes-single-install-guard.service - Hermes drift guard: every consumer resolves to ONE install and ONE history."
+        ]
+      },
+      "recoverySourceExists": false
+    },
+    {
+      "name": "skillex-hermes-resync",
+      "ledgerId": "systemd:skillex-hermes-resync",
+      "historicalVerification": {
+        "invocation_id": "a51b1b36-a331-5ac7-bdc4-08a83fa6e10a",
+        "result": "fail",
+        "at": "2026-10-26T17:52:51.448835Z"
+      },
+      "definition": {
+        "id": "01a1794c-b5e7-7f1c-a240-d08a5493beff",
+        "name": "skillex-hermes-resync",
+        "schedule": "7,22,37,52 * * * *",
+        "timezone": "America/New_York",
+        "enabled": true,
+        "archived": false
+      },
+      "runner": {
+        "runner": {
+          "kind": "systemd",
+          "unit": "skillex-hermes-resync.service"
+        },
+        "entrypoint": null
+      },
+      "nextRows": [
+        {
+          "candybarId": "01a1794c-b5e7-7f1c-a240-d08a5493beff",
+          "name": "skillex-hermes-resync",
+          "schedule": "7,22,37,52 * * * *",
+          "fireTime": "2026-11-29T08:22:00+00:00",
+          "state": "upcoming",
+          "skipped": false,
+          "noise": false
+        },
+        {
+          "candybarId": "01a1794c-b5e7-7f1c-a240-d08a5493beff",
+          "name": "skillex-hermes-resync",
+          "schedule": "7,22,37,52 * * * *",
+          "fireTime": "2026-11-29T08:37:00+00:00",
+          "state": "upcoming",
+          "skipped": false,
+          "noise": false
+        },
+        {
+          "candybarId": "01a1794c-b5e7-7f1c-a240-d08a5493beff",
+          "name": "skillex-hermes-resync",
+          "schedule": "7,22,37,52 * * * *",
+          "fireTime": "2026-11-29T08:52:00+00:00",
+          "state": "upcoming",
+          "skipped": false,
+          "noise": false
+        }
+      ],
+      "historicalReceipt": {
+        "id": "a51b1b36-a331-5ac7-bdc4-08a83fa6e10a",
+        "candybarId": "01a1794c-b5e7-7f1c-a240-d08a5493beff",
+        "trigger": "scheduled",
+        "tickId": "tick:29883952",
+        "idempotencyKey": "candybar:01a1794c-b5e7-7f1c-a240-d08a5493beff:tick:tick:29883952",
+        "result": "fail",
+        "exitCode": 1,
+        "errorMessage": "unit skillex-hermes-resync.service failed: Result=exit-code, exit status 1",
+        "startedAt": "2026-10-26T17:52:00.069206+00:00",
+        "finishedAt": "2026-10-26T17:52:51.448835+00:00",
+        "runtimeMs": 51372,
+        "memoryPeakBytes": 127852544,
+        "cpuLoad": 0.2841,
+        "cpuSeconds": null,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null
+      },
+      "currentReceipt": {
+        "id": "ddc16cf2-a84a-5861-be15-e2aa9f42ef8c",
+        "candybarId": "01a1794c-b5e7-7f1c-a240-d08a5493beff",
+        "trigger": "scheduled",
+        "tickId": "tick:29932327",
+        "idempotencyKey": "candybar:01a1794c-b5e7-7f1c-a240-d08a5493beff:tick:tick:29932327",
+        "result": "fail",
+        "exitCode": 1,
+        "errorMessage": "unit skillex-hermes-resync.service failed: Result=exit-code, exit status 1",
+        "startedAt": "2026-11-29T08:07:00.137643+00:00",
+        "finishedAt": "2026-11-29T08:07:29.353095+00:00",
+        "runtimeMs": 29206,
+        "memoryPeakBytes": 201969664,
+        "cpuLoad": 0.7779,
+        "cpuSeconds": 22.720509,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null
+      },
+      "timerShow": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "show",
+          "skillex-hermes-resync.timer",
+          "-p",
+          "LoadState",
+          "-p",
+          "ActiveState",
+          "-p",
+          "UnitFileState",
+          "-p",
+          "NextElapseUSecRealtime"
+        ],
+        "exit": 0,
+        "stdout": "NextElapseUSecRealtime=\nLoadState=not-found\nActiveState=inactive\nUnitFileState=\n",
+        "stderr": ""
+      },
+      "isEnabled": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "is-enabled",
+          "skillex-hermes-resync.timer"
+        ],
+        "exit": 4,
+        "stdout": "not-found\n",
+        "stderr": ""
+      },
+      "isActive": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "is-active",
+          "skillex-hermes-resync.timer"
+        ],
+        "exit": 4,
+        "stdout": "inactive\n",
+        "stderr": ""
+      },
+      "enablingLink": false,
+      "serviceShow": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "show",
+          "skillex-hermes-resync.service",
+          "-p",
+          "FragmentPath",
+          "-p",
+          "OnFailure",
+          "-p",
+          "Result",
+          "-p",
+          "ExecMainStatus",
+          "-p",
+          "InvocationID",
+          "-p",
+          "ExecMainStartTimestamp",
+          "-p",
+          "ExecMainExitTimestamp"
+        ],
+        "exit": 0,
+        "stdout": "Result=exit-code\nExecMainStartTimestamp=Sun 2026-11-29 03:07:00 EST\nExecMainExitTimestamp=Sun 2026-11-29 03:07:29 EST\nExecMainStatus=1\nOnFailure=\nFragmentPath=/home/delorenj/.config/systemd/user/skillex-hermes-resync.service\nInvocationID=36c054da8c054cffa2d7b7bacfb4a513\n",
+        "stderr": ""
+      },
+      "journalWindow": {
+        "since": "2026-11-29T08:07:00.137643+00:00",
+        "until": "2026-11-29T08:07:30.353095+00:00",
+        "lineCount": 9,
+        "selectedLines": [
+          "2026-11-29T03:07:00.172221-05:00 big-chungus systemd[4333]: Starting skillex-hermes-resync.service - Resync Skillex-only Hermes desks with the all-skills catalog...",
+          "2026-11-29T03:07:29.338011-05:00 big-chungus python3[446611]: hermes-skillex-resync: ATTENTION - 61 strict desks (3 refused, 58 current), catalog 09c32fc, 1 pass, 29.1s",
+          "2026-11-29T03:07:29.338011-05:00 big-chungus python3[446611]:   ATTENTION 33god-pm: refused - Required directory is missing: /home/delorenj/code/skillex/all-skills/g33-33god-integration",
+          "2026-11-29T03:07:29.338011-05:00 big-chungus python3[446611]:   ATTENTION client-portal-pm: refused - Skillex-only profile contains unowned entry .archive.",
+          "2026-11-29T03:07:29.338011-05:00 big-chungus python3[446611]:   ATTENTION james-brennan-pm: refused - Skillex-only profile contains unowned entry .archive.",
+          "2026-11-29T03:07:29.342692-05:00 big-chungus systemd[4333]: skillex-hermes-resync.service: Main process exited, code=exited, status=1/FAILURE",
+          "2026-11-29T03:07:29.342776-05:00 big-chungus systemd[4333]: skillex-hermes-resync.service: Failed with result 'exit-code'.",
+          "2026-11-29T03:07:29.343113-05:00 big-chungus systemd[4333]: Failed to start skillex-hermes-resync.service - Resync Skillex-only Hermes desks with the all-skills catalog.",
+          "2026-11-29T03:07:29.343185-05:00 big-chungus systemd[4333]: skillex-hermes-resync.service: Consumed 22.720s CPU time, 192.6M memory peak."
+        ]
+      },
+      "recoverySourceExists": false
+    },
+    {
+      "name": "naipkins-registry-snapshot",
+      "ledgerId": "systemd:naipkins-registry-snapshot",
+      "historicalVerification": {
+        "invocation_id": "1146c109-c204-5495-b7e1-6fadc1599412",
+        "result": "success",
+        "at": "2026-10-26T17:45:00.706109Z"
+      },
+      "definition": {
+        "id": "01a17947-e1db-7c60-b307-8d663fca0ed3",
+        "name": "naipkins-registry-snapshot",
+        "schedule": "*/5 * * * *",
+        "timezone": "America/New_York",
+        "enabled": true,
+        "archived": false
+      },
+      "runner": {
+        "runner": {
+          "kind": "systemd",
+          "unit": "naipkins-registry-snapshot.service"
+        },
+        "entrypoint": null
+      },
+      "nextRows": [
+        {
+          "candybarId": "01a17947-e1db-7c60-b307-8d663fca0ed3",
+          "name": "naipkins-registry-snapshot",
+          "schedule": "*/5 * * * *",
+          "fireTime": "2026-11-29T08:20:00+00:00",
+          "state": "upcoming",
+          "skipped": false,
+          "noise": false
+        },
+        {
+          "candybarId": "01a17947-e1db-7c60-b307-8d663fca0ed3",
+          "name": "naipkins-registry-snapshot",
+          "schedule": "*/5 * * * *",
+          "fireTime": "2026-11-29T08:25:00+00:00",
+          "state": "upcoming",
+          "skipped": false,
+          "noise": false
+        },
+        {
+          "candybarId": "01a17947-e1db-7c60-b307-8d663fca0ed3",
+          "name": "naipkins-registry-snapshot",
+          "schedule": "*/5 * * * *",
+          "fireTime": "2026-11-29T08:30:00+00:00",
+          "state": "upcoming",
+          "skipped": false,
+          "noise": false
+        }
+      ],
+      "historicalReceipt": {
+        "id": "1146c109-c204-5495-b7e1-6fadc1599412",
+        "candybarId": "01a17947-e1db-7c60-b307-8d663fca0ed3",
+        "trigger": "scheduled",
+        "tickId": "tick:29883945",
+        "idempotencyKey": "candybar:01a17947-e1db-7c60-b307-8d663fca0ed3:tick:tick:29883945",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "startedAt": "2026-10-26T17:45:00.162735+00:00",
+        "finishedAt": "2026-10-26T17:45:00.706109+00:00",
+        "runtimeMs": 531,
+        "memoryPeakBytes": 20385792,
+        "cpuLoad": 0.1465,
+        "cpuSeconds": null,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null
+      },
+      "currentReceipt": {
+        "id": "0a9d95c0-b6fb-50c9-a883-fc5b624bb931",
+        "candybarId": "01a17947-e1db-7c60-b307-8d663fca0ed3",
+        "trigger": "scheduled",
+        "tickId": "tick:29932335",
+        "idempotencyKey": "candybar:01a17947-e1db-7c60-b307-8d663fca0ed3:tick:tick:29932335",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "startedAt": "2026-11-29T08:15:00.188776+00:00",
+        "finishedAt": "2026-11-29T08:15:00.446552+00:00",
+        "runtimeMs": 167,
+        "memoryPeakBytes": 21368832,
+        "cpuLoad": 0.4462,
+        "cpuSeconds": 0.074519,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null
+      },
+      "timerShow": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "show",
+          "naipkins-registry-snapshot.timer",
+          "-p",
+          "LoadState",
+          "-p",
+          "ActiveState",
+          "-p",
+          "UnitFileState",
+          "-p",
+          "NextElapseUSecRealtime"
+        ],
+        "exit": 0,
+        "stdout": "NextElapseUSecRealtime=\nLoadState=not-found\nActiveState=inactive\nUnitFileState=\n",
+        "stderr": ""
+      },
+      "isEnabled": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "is-enabled",
+          "naipkins-registry-snapshot.timer"
+        ],
+        "exit": 4,
+        "stdout": "not-found\n",
+        "stderr": ""
+      },
+      "isActive": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "is-active",
+          "naipkins-registry-snapshot.timer"
+        ],
+        "exit": 4,
+        "stdout": "inactive\n",
+        "stderr": ""
+      },
+      "enablingLink": false,
+      "serviceShow": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "show",
+          "naipkins-registry-snapshot.service",
+          "-p",
+          "FragmentPath",
+          "-p",
+          "OnFailure",
+          "-p",
+          "Result",
+          "-p",
+          "ExecMainStatus",
+          "-p",
+          "InvocationID",
+          "-p",
+          "ExecMainStartTimestamp",
+          "-p",
+          "ExecMainExitTimestamp"
+        ],
+        "exit": 0,
+        "stdout": "Result=success\nExecMainStartTimestamp=Sun 2026-11-29 03:15:00 EST\nExecMainExitTimestamp=Sun 2026-11-29 03:15:00 EST\nExecMainStatus=0\nOnFailure=\nFragmentPath=/home/delorenj/.config/systemd/user/naipkins-registry-snapshot.service\nInvocationID=878b1902d8584289bcb09d4b8c9c6183\n",
+        "stderr": ""
+      },
+      "journalWindow": {
+        "since": "2026-11-29T08:15:00.188776+00:00",
+        "until": "2026-11-29T08:15:01.446552+00:00",
+        "lineCount": 3,
+        "selectedLines": [
+          "2026-11-29T03:15:00.247638-05:00 big-chungus systemd[4333]: Starting naipkins-registry-snapshot.service - nAIpkins registry snapshot collector...",
+          "2026-11-29T03:15:00.330863-05:00 big-chungus node[787527]: registry snapshot ok: 57 project(s) -> /home/delorenj/.local/state/naipkins/registry/projects.json",
+          "2026-11-29T03:15:00.336111-05:00 big-chungus systemd[4333]: Finished naipkins-registry-snapshot.service - nAIpkins registry snapshot collector."
+        ]
+      },
+      "recoverySourceExists": true
+    },
+    {
+      "name": "delonet-n8n-workflows-sync",
+      "ledgerId": "systemd:delonet-n8n-workflows-sync.timer",
+      "historicalVerification": {
+        "invocation_id": "8db145e7-efca-5ff9-8eb4-f1b7d4d8d734",
+        "result": "success",
+        "at": "2026-10-26T17:45:00.704201Z"
+      },
+      "definition": {
+        "id": "01a17948-25e8-7bd3-934b-24a81c94ba43",
+        "name": "delonet-n8n-workflows-sync",
+        "schedule": "*/15 * * * *",
+        "timezone": "UTC",
+        "enabled": true,
+        "archived": false
+      },
+      "runner": {
+        "runner": {
+          "kind": "systemd",
+          "unit": "delonet-n8n-workflows-sync.service"
+        },
+        "entrypoint": null
+      },
+      "nextRows": [
+        {
+          "candybarId": "01a17948-25e8-7bd3-934b-24a81c94ba43",
+          "name": "delonet-n8n-workflows-sync",
+          "schedule": "*/15 * * * *",
+          "fireTime": "2026-11-29T08:30:00+00:00",
+          "state": "upcoming",
+          "skipped": false,
+          "noise": false
+        },
+        {
+          "candybarId": "01a17948-25e8-7bd3-934b-24a81c94ba43",
+          "name": "delonet-n8n-workflows-sync",
+          "schedule": "*/15 * * * *",
+          "fireTime": "2026-11-29T08:45:00+00:00",
+          "state": "upcoming",
+          "skipped": false,
+          "noise": false
+        },
+        {
+          "candybarId": "01a17948-25e8-7bd3-934b-24a81c94ba43",
+          "name": "delonet-n8n-workflows-sync",
+          "schedule": "*/15 * * * *",
+          "fireTime": "2026-11-29T09:00:00+00:00",
+          "state": "upcoming",
+          "skipped": false,
+          "noise": false
+        }
+      ],
+      "historicalReceipt": {
+        "id": "8db145e7-efca-5ff9-8eb4-f1b7d4d8d734",
+        "candybarId": "01a17948-25e8-7bd3-934b-24a81c94ba43",
+        "trigger": "scheduled",
+        "tickId": "tick:29883945",
+        "idempotencyKey": "candybar:01a17948-25e8-7bd3-934b-24a81c94ba43:tick:tick:29883945",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "startedAt": "2026-10-26T17:45:00.145596+00:00",
+        "finishedAt": "2026-10-26T17:45:00.704201+00:00",
+        "runtimeMs": 548,
+        "memoryPeakBytes": 14757888,
+        "cpuLoad": 0.1276,
+        "cpuSeconds": null,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null
+      },
+      "currentReceipt": {
+        "id": "75e4a737-0c9f-5b83-ad4c-6b89a623a2be",
+        "candybarId": "01a17948-25e8-7bd3-934b-24a81c94ba43",
+        "trigger": "scheduled",
+        "tickId": "tick:29932335",
+        "idempotencyKey": "candybar:01a17948-25e8-7bd3-934b-24a81c94ba43:tick:tick:29932335",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "startedAt": "2026-11-29T08:15:00.919418+00:00",
+        "finishedAt": "2026-11-29T08:15:01.078891+00:00",
+        "runtimeMs": 151,
+        "memoryPeakBytes": 13250560,
+        "cpuLoad": 0.5943,
+        "cpuSeconds": 0.089739,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null
+      },
+      "timerShow": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "show",
+          "delonet-n8n-workflows-sync.timer",
+          "-p",
+          "LoadState",
+          "-p",
+          "ActiveState",
+          "-p",
+          "UnitFileState",
+          "-p",
+          "NextElapseUSecRealtime"
+        ],
+        "exit": 0,
+        "stdout": "NextElapseUSecRealtime=\nLoadState=not-found\nActiveState=inactive\nUnitFileState=\n",
+        "stderr": ""
+      },
+      "isEnabled": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "is-enabled",
+          "delonet-n8n-workflows-sync.timer"
+        ],
+        "exit": 4,
+        "stdout": "not-found\n",
+        "stderr": ""
+      },
+      "isActive": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "is-active",
+          "delonet-n8n-workflows-sync.timer"
+        ],
+        "exit": 4,
+        "stdout": "inactive\n",
+        "stderr": ""
+      },
+      "enablingLink": false,
+      "serviceShow": {
+        "argv": [
+          "systemctl",
+          "--user",
+          "show",
+          "delonet-n8n-workflows-sync.service",
+          "-p",
+          "FragmentPath",
+          "-p",
+          "OnFailure",
+          "-p",
+          "Result",
+          "-p",
+          "ExecMainStatus",
+          "-p",
+          "InvocationID",
+          "-p",
+          "ExecMainStartTimestamp",
+          "-p",
+          "ExecMainExitTimestamp"
+        ],
+        "exit": 0,
+        "stdout": "Result=success\nExecMainStartTimestamp=Sun 2026-11-29 03:15:00 EST\nExecMainExitTimestamp=Sun 2026-11-29 03:15:01 EST\nExecMainStatus=0\nOnFailure=\nFragmentPath=/home/delorenj/.config/systemd/user/delonet-n8n-workflows-sync.service\nInvocationID=5d02127a633947df905ae917ac4e302b\n",
+        "stderr": ""
+      },
+      "journalWindow": {
+        "since": "2026-11-29T08:15:00.919418+00:00",
+        "until": "2026-11-29T08:15:02.078891+00:00",
+        "lineCount": 3,
+        "selectedLines": [
+          "2026-11-29T03:15:00.950000-05:00 big-chungus systemd[4333]: Starting delonet-n8n-workflows-sync.service - Export n8n workflows to git and push...",
+          "2026-11-29T03:15:01.058291-05:00 big-chungus sync.sh[789448]: export: 92 workflows (59 active, 21 archived), 96 files, 0 removed",
+          "2026-11-29T03:15:01.067726-05:00 big-chungus systemd[4333]: Finished delonet-n8n-workflows-sync.service - Export n8n workflows to git and push."
+        ]
+      },
+      "recoverySourceExists": true
+    }
+  ],
+  "skillexPath": {
+    "argv": [
+      "systemctl",
+      "--user",
+      "show",
+      "skillex-hermes-resync.path",
+      "-p",
+      "ActiveState",
+      "-p",
+      "UnitFileState"
+    ],
+    "exit": 0,
+    "stdout": "ActiveState=active\nUnitFileState=enabled\n",
+    "stderr": ""
+  },
+  "sourceProvenance": {
+    "observedAt": "2026-11-29T08:20:57.182393+00:00",
+    "sources": [
+      {
+        "repo": "delorenj/bloodbank",
+        "checkout": "/home/delorenj/code/33GOD/bloodbank",
+        "remote": {
+          "exit": 0,
+          "stdout": "2c26edd117e738a781b719241bc25cea566d0728\trefs/heads/main",
+          "stderr": ""
+        },
+        "remoteMain": "2c26edd117e738a781b719241bc25cea566d0728",
+        "checkoutHead": "2c26edd117e738a781b719241bc25cea566d0728",
+        "historicalGuard": {
+          "repo": "delorenj/bloodbank",
+          "path": "services/agent-hooks/ops/systemd/install-timer.sh",
+          "commit": "3bced422fdedb333a994eab751ad9ad548bfc3de"
+        },
+        "guardAncestorOfRemoteExit": 0,
+        "currentGuardExists": true,
+        "currentGuardSha256": "e10c78a72f1f0e1d9ecc3e8de0933054bcd001ab6908e5ecd5906e890d5178af"
+      },
+      {
+        "repo": "delorenj/candystore",
+        "checkout": "/home/delorenj/code/33GOD/candystore",
+        "remote": {
+          "exit": 0,
+          "stdout": "5bc923a84e2830091d6c43c4beba29f1bb46958c\trefs/heads/main",
+          "stderr": ""
+        },
+        "remoteMain": "5bc923a84e2830091d6c43c4beba29f1bb46958c",
+        "checkoutHead": "5bc923a84e2830091d6c43c4beba29f1bb46958c",
+        "historicalGuard": {
+          "repo": "delorenj/candystore",
+          "path": "mise.toml",
+          "commit": "175a54dc5ab1990e83005afbd1052c1b513449ce"
+        },
+        "guardAncestorOfRemoteExit": 0,
+        "currentGuardExists": true,
+        "currentGuardSha256": "39818a608fc3e74ad32fdd453f2a2053816bc316a8563d17ef942ea1309990d3"
+      },
+      {
+        "repo": "delorenj/holocene",
+        "checkout": "/home/delorenj/code/33GOD/holocene",
+        "remote": {
+          "exit": 0,
+          "stdout": "7db09d610cb2d4c1b2d408637abec38142edfc57\trefs/heads/main",
+          "stderr": ""
+        },
+        "remoteMain": "7db09d610cb2d4c1b2d408637abec38142edfc57",
+        "checkoutHead": "7db09d610cb2d4c1b2d408637abec38142edfc57",
+        "historicalGuard": {
+          "repo": "delorenj/holocene",
+          "path": "services/pad-roster/install.sh",
+          "commit": "95529e9eab7e48bb223364acd5a18da8b4760988"
+        },
+        "guardAncestorOfRemoteExit": 0,
+        "currentGuardExists": true,
+        "currentGuardSha256": "ae5ec7bf62089fbc7f62c119605c6fcf0f72c487f48673cdd6d15b8a582adff2"
+      },
+      {
+        "repo": "delorenj/hermes-agent-template",
+        "checkout": "/home/delorenj/code/33GOD/hermes-agent-template",
+        "remote": {
+          "exit": 0,
+          "stdout": "228edf107bac8a2f5c6969828f88cda306e98260\trefs/heads/main",
+          "stderr": ""
+        },
+        "remoteMain": "228edf107bac8a2f5c6969828f88cda306e98260",
+        "checkoutHead": "228edf107bac8a2f5c6969828f88cda306e98260",
+        "historicalGuard": {
+          "repo": "delorenj/hermes-agent-template",
+          "path": "scripts/systemd/hermes-single-install-guard.timer",
+          "commit": "fb2d8fd78e6b3e958254cd4bf3e1a574436bf022"
+        },
+        "guardAncestorOfRemoteExit": 0,
+        "currentGuardExists": false,
+        "currentGuardSha256": null
+      },
+      {
+        "repo": "delorenj/skillex",
+        "checkout": "/home/delorenj/code/skillex",
+        "remote": {
+          "exit": 0,
+          "stdout": "1eba56f85b16bab9e5a0a115029ed7c2105f7f0c\trefs/heads/main",
+          "stderr": ""
+        },
+        "remoteMain": "1eba56f85b16bab9e5a0a115029ed7c2105f7f0c",
+        "checkoutHead": "1eba56f85b16bab9e5a0a115029ed7c2105f7f0c",
+        "historicalGuard": {
+          "repo": "delorenj/skillex",
+          "path": "scripts/install-hermes-resync.sh",
+          "commit": "dcf2555acc0c7f5e27bbfe484fa62d749cec958c"
+        },
+        "guardAncestorOfRemoteExit": 0,
+        "currentGuardExists": true,
+        "currentGuardSha256": "dd03b12b4551752584232374035af5ea9956b9f5e31309d2ea2f6688c2e91c10"
+      },
+      {
+        "repo": "delorenj/naipkins",
+        "checkout": "/home/delorenj/code/naipkins",
+        "remote": {
+          "exit": 0,
+          "stdout": "3e9db4a3dd6b76d48416b85a86dbcc7feb8cc27f\trefs/heads/main",
+          "stderr": ""
+        },
+        "remoteMain": "3e9db4a3dd6b76d48416b85a86dbcc7feb8cc27f",
+        "checkoutHead": "3e9db4a3dd6b76d48416b85a86dbcc7feb8cc27f",
+        "historicalGuard": {
+          "repo": "delorenj/naipkins",
+          "path": "README.md",
+          "commit": "14db6532f824b88299120b1d5ac353b1d73f2051"
+        },
+        "guardAncestorOfRemoteExit": 0,
+        "currentGuardExists": true,
+        "currentGuardSha256": "cbce642eab87aee314f789ce0185b41ffc6a8329585d5d15bf7b2aa51f560100"
+      },
+      {
+        "repo": "delorenj/delonet-n8n-workflows",
+        "checkout": "/home/delorenj/code/delonet-n8n-workflows",
+        "remote": {
+          "exit": 0,
+          "stdout": "6f613f76fb9c0125beb2baf071f8e1cb6c93e363\trefs/heads/main",
+          "stderr": ""
+        },
+        "remoteMain": "6f613f76fb9c0125beb2baf071f8e1cb6c93e363",
+        "checkoutHead": "6f613f76fb9c0125beb2baf071f8e1cb6c93e363",
+        "historicalGuard": {
+          "repo": "delorenj/delonet-n8n-workflows",
+          "path": "README.md",
+          "commit": "2be096eccf868baf0afe3432de64de742289b011"
+        },
+        "guardAncestorOfRemoteExit": 0,
+        "currentGuardExists": true,
+        "currentGuardSha256": "7806ce732136472f459dc2017345642fb7c1b21b144d5b40b9f5974f80a460a8"
+      }
+    ],
+    "mirror": {
+      "repo": "delorenj/flume",
+      "remoteMain": "4e863ef0c3f68d44621982f0f37a4dcc747c4354",
+      "submodule": "160000 commit d7671d76c3ca9c3621a5641134069520c8fd3494\ttemplates/hermes-agent",
+      "retirementCommit": "fb2d8fd78e6b3e958254cd4bf3e1a574436bf022",
+      "retirementAncestorExit": 0,
+      "timerAtSubmodule": 128,
+      "docsAtSubmodule": " the `hermes-single-install-guard` candybar (33GOD/candybar migration ledger, story 7.8)\nstarts `hermes-single-install-guard.service` every 15 minutes \u2014 the `.timer` is retired, never re-enable it (its repo file was deleted 2026-11-03; git is the rollback) \u2014\nand `infra-doctor` watches its `ok` stamp (`~/.cache/hermes-single-install/ok`, probe `hermes-single-install`)."
+    },
+    "deletedTemplateTimer": {
+      "exit": 0,
+      "stdout": "9a37818679d5b8411e8d1b75aa75d30476d0b8da fix(single-gateway): stop projecting per-agent gateway units; never raw-restart the host gateway",
+      "stderr": ""
+    }
+  },
+  "limits": [
+    "Read-only observation, not new cutover or manual execution.",
+    "Historical cpuSeconds null precedes the Nov 11 metering fix; historical cpuLoad not comparable with current values.",
+    "No direct OnFailure/ntfy/on_failure found in the seven service and entrypoint paths inspected. Install guard has indirect infra-doctor stamp monitoring; delivery continuity remains unproven.",
+    "The historical native-retirement ordering is a retained CLI history claim, not replayed here.",
+    "No independent review has yet approved this candidate."
+  ]
+}
