@@ -1,5 +1,125 @@
 # CAND-39 — Story 7.7 Wave 1 acceptance reconciliation evidence
 
+## Reviewed delivery and installed proof — 2026-11-29 09:18 UTC
+
+**Reviewed source delivered; board acceptance remains with candybar-pm.** Parent
+reported reviewer `sa-0-09b97adf` **ACCEPTED SPEC + QUALITY** for exact Candybar
+`d3672d8a9b02ddfbc1ac9113628ebf4b1a828726`, srvls
+`af22ae35f1721d51618e04a39da5850c5a331e14`, and infra
+`294fc66cdd3e5b0e179c73907a6907eabb17e9eb`. The live ticket was reread in full
+before integration: unchanged In Progress, unassigned, no hold or new restriction.
+The carrier used standing owning-repo source-delivery authority; no board write.
+
+### Published source and preservation
+
+Each canonical checkout was already on main. In each repo,
+`git pull --no-rebase origin main` preceded the reviewed-branch merge and push.
+Read-only remote-main queries and ancestry checks proved every exact reviewed
+commit is included; reviewed file contents survived integration unchanged.
+
+| repo | pushed integration commit | result |
+|---|---|---|
+| srvls | [`8e22e1722a9624e0566c3608970f5944b0a16ad5`](https://github.com/delorenj/srvls/commit/8e22e1722a9624e0566c3608970f5944b0a16ad5) | reviewed `af22ae3…` included; pushed by 09:13:34Z |
+| infra | [`997df3b352ab65bc3e39691ad00ae938dc9fab94`](https://github.com/delorenj/infra/commit/997df3b352ab65bc3e39691ad00ae938dc9fab94) | reviewed `294fc66…` included; pushed by 09:13:38Z |
+| Candybar | [`d8b0e77833c93074b3084ec03ff02cf6ffb77792`](https://github.com/delorenj/candybar/commit/d8b0e77833c93074b3084ec03ff02cf6ffb77792) | reviewed `d3672d8…` included; pushed by 09:14:36Z |
+
+The dirty canonical ledger was reread under its migration lock. Its bytes matched
+the reviewed candidate and its diff matched **only** the previously produced
+weekly CLI verification (status, verification fields, one append-only event).
+The carrier checkpointed that precise delta as
+[`8a2a710`](https://github.com/delorenj/candybar/commit/8a2a710), using explicit
+`git add -- deploy/migration/ledger.yaml` and `git commit --only --` path scope,
+then pulled/merged while still holding the lock. No ledger rewrite occurred.
+Before and after SHA-256 remained
+`50bf674e6ca9b2eae01487630e1cd9e1b88cbb489086d68c4718b5ca609cf213`.
+No other wave/history changed. Canonical ledger is now committed, not dirty.
+
+Infra's unrelated tracked diff and complete porcelain status compared identical
+before/after merge. Existing untracked files and Candybar `runtime/` were left
+untouched. No checkout switch, stash, reset, rebase, unit installation, manual
+housekeeping invocation, alert, rollback, or daemon/executor/gateway restart.
+Infra's already committed normal Nov 29 snapshot `93aef5b…` was preserved in
+ancestry and pushed with the ordinary integration, not rerun or edited.
+
+### Installed four-mode and scheduled-effect proof
+
+At **09:17:19.384536Z**, actual CLI invocations of
+`/home/delorenj/code/infra/bin/srvls` (table, `--json`, `--md`, `--prom`) resolved
+to **`/home/delorenj/code/srvls/srvls` on landed main**. Successful API GETs before
+and after proved lifecycle/definition stability across the CLI reads:
+
+- API: **229 unique registrations**; JSON: **229 Candybar items**, 782 total items.
+- Every one of the ten exact wave-1 names, schedules and states appeared in all
+  four modes; complete NY timezone text survived table/Markdown rendering.
+  JSON and parsed Prometheus labels carried explicit cron and timezone for all ten.
+- Real `prometheus_client.parser.text_string_to_metric_families` parsed the
+  installed `--prom` output: **258 samples**, **229 unique info identities**,
+  all labels equal current API registration name/cron/timezone/state.
+- Existing aggregate contract remained **136 enabled / 93 disabled** Candybars.
+  A separate real-parser control round-tripped quote/backslash/newline labels
+  and proved a duplicate name emits one last-observation info series.
+- Infra landed source assertions passed **10/10**: retirement README rows,
+  RETIRED notices, retained `[Install]`, and live/source service bytes. Zellij's
+  README row explicitly names `zellij-ark-adopt.service`; no unit was installed.
+
+The **first normal srvls-metrics scheduled terminal receipt after integration**
+was observed without triggering anything manually:
+
+| field | retained value |
+|---|---|
+| invocation | `0a8d786f-24bc-5083-9b23-3eab98d7e267` |
+| registration | `01a17941-6b32-7ab3-b126-f61d74d9593d` |
+| trigger / tick | `scheduled` / `tick:29932395` |
+| started / finished UTC | `2026-11-29T09:15:00.736068+00:00` / `2026-11-29T09:15:02.446890+00:00` |
+| result / exit | `success` / `0` |
+| runtime / memory peak | `1706 ms` / `36786176 B` |
+| CPU load / CPU seconds | `0.1287` / `0.219485` |
+
+The unchanged installed service writes
+`/home/delorenj/.local/state/node-exporter-textfile/srvls.prom` via temporary
+file + rename. Readback mtime **09:15:02.432295Z** lies inside that exact receipt
+window; bounded systemd journal shows Starting **09:15:00.771947Z** and Finished
+**09:15:02.441124Z**. Parsed textfile: **259 samples**, **229 info series**, all
+ten wave-1 identity/schedule/zone/state labels correct; aggregate Candybars remain
+136 enabled / 93 disabled. Point-in-time textfile SHA-256:
+`1762d48bf030401bf6ab3420f8b4f39a4862693d7164f635d0d1e460aa169beb`.
+Different total sample counts from subsequent CLI reads reflect changing native
+inventory, not a Candybar identity/count mismatch. Supporting read-only capture
+and assertion script: profile scratch `cand39-landed-live.{json,py}`; durable
+receipt identity, metrics, effect hash and source links are retained here.
+
+### Landed gates and remaining limits
+
+- Canonical landed code with `CAND39_SRVLS_SOURCE=/home/delorenj/code/srvls/srvls`
+  ran the seven-file focused command retained below, basetemp
+  `$TMPDIR/cand39-landed-regressions`: **241 passed, 7 skipped in 15.32s**, zero
+  xfails. Skips require throwaway live systemd unit installation, still not run.
+- Changed-path ruff **passed**. Whole-repo ruff: **exit 1, 102 findings**, exactly
+  equal path/code/row/column to pre-integration main
+  `e72d36bd83da387679e1f4a96f5c278ef03853b9` exported to profile scratch. This is
+  not the older candidate base's 103-finding count and is not a green full gate.
+  Whole-repo pytest was not rerun.
+- Landed srvls unittest **6 OK in 7.024s**; smoke **PASS** (780 items / 259 prom
+  samples at that observation); approval registry **75 stories / 150 rows PASS**
+  and approval mutation regressions **PASS**.
+- Exact canonical `uv run candybar migrate status --wave 7.7 --probe --json`
+  returned **10 verified/enabled/native retired, disablePending=false**, exit 0.
+- Exact canonical `uv run candybar doctor --repo . --live --json` returned
+  **exit 2**, repo pass / machine unknown, at 09:15Z: unchanged update-notifier
+  download/motd violations and `hermes:earshot-pm:b0a35860840f` ownership unknown.
+  Findings remain visible for CAND-50; audit scope limits below still apply.
+
+**AC4 and AC5's source/installed delivery gates are now satisfied.** AC1–3,
+AC6–7 retain the reviewed evidence below, supplemented by the fresh migration
+probe and new scheduled metrics receipt. AC8 has exact independent source review,
+published owning-repo commits and executed landed scoped gates; the whole-host
+audit and unrelated lint remain incomplete, not green. Parent owns final ticket
+acceptance/closure. The remainder is the **retained pre-integration review
+snapshot**, including its then-pending wording; it must not be read as current
+publication, dirty-ledger or installed-binary status.
+
+## Pre-integration review snapshot
+
 **Review candidate, not landed or accepted.** The current ticket's eight ACs
 supersede the original implementation plan. No job was invoked, re-registered,
 cut over, rolled back or re-run during this reconciliation. The sole migration
