@@ -1,0 +1,1896 @@
+{
+  "observed_at": "2026-11-29T10:05:23.109161+00:00",
+  "source": "GET https://candybar.delo.sh; selected systemctl show; bounded journalctl reads",
+  "jobs": [
+    {
+      "name": "ipm-metrics",
+      "definition": {
+        "id": "01a1794f-2891-7b02-aad7-ea8971e0c95a",
+        "name": "ipm-metrics",
+        "schedule": "*/5 * * * *",
+        "timezone": "America/New_York",
+        "enabled": false,
+        "archived": true
+      },
+      "runner": {
+        "runner": {
+          "kind": "systemd",
+          "unit": "ipm-metrics.service"
+        },
+        "entrypoint": null
+      },
+      "first": {
+        "id": "8e423c2d-db9d-5737-bce2-f75918bf6728",
+        "candybarId": "01a1794f-2891-7b02-aad7-ea8971e0c95a",
+        "trigger": "scheduled",
+        "tickId": "tick:29883945",
+        "idempotencyKey": "candybar:01a1794f-2891-7b02-aad7-ea8971e0c95a:tick:tick:29883945",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "stderrTail": null,
+        "runtimeMs": 2760,
+        "memoryPeakBytes": 87068672,
+        "cpuLoad": 0.2927,
+        "cpuSeconds": null,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null,
+        "startedAt": "2026-10-26T17:45:00.199024+00:00",
+        "finishedAt": "2026-10-26T17:45:02.964456+00:00"
+      },
+      "latest_scheduled": {
+        "id": "204a5ac7-638c-5c08-9443-4a9144498c4c",
+        "candybarId": "01a1794f-2891-7b02-aad7-ea8971e0c95a",
+        "trigger": "scheduled",
+        "tickId": "tick:29908560",
+        "idempotencyKey": "candybar:01a1794f-2891-7b02-aad7-ea8971e0c95a:tick:tick:29908560",
+        "result": "fail",
+        "exitCode": 1,
+        "errorMessage": "unit ipm-metrics.service failed: Result=exit-code, exit status 1",
+        "stderrTail": "ipm_metrics: collection_failed",
+        "runtimeMs": 1460,
+        "memoryPeakBytes": 85118976,
+        "cpuLoad": 0.3943,
+        "cpuSeconds": 0.575629,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null,
+        "startedAt": "2026-11-12T20:00:00.131639+00:00",
+        "finishedAt": "2026-11-12T20:00:01.602994+00:00"
+      },
+      "next_fire": null,
+      "native_command_exit": 0,
+      "native": {
+        "NextElapseUSecRealtime": "",
+        "LoadState": "loaded",
+        "ActiveState": "inactive",
+        "SubState": "dead",
+        "FragmentPath": "/home/delorenj/.config/systemd/user/ipm-metrics.timer",
+        "UnitFileState": "disabled"
+      },
+      "effect_excerpt": "",
+      "effect_journal_exit": 0,
+      "effect_window": {
+        "from": "2026-11-12T20:00:00.131639+00:00",
+        "to": "2026-11-12T20:00:01.602994+00:00"
+      }
+    },
+    {
+      "name": "ipm-internal-dashboard",
+      "definition": {
+        "id": "01a1794f-2d49-7198-9039-57a6bbc85e42",
+        "name": "ipm-internal-dashboard",
+        "schedule": "1-59/5 * * * *",
+        "timezone": "America/New_York",
+        "enabled": true,
+        "archived": false
+      },
+      "runner": {
+        "runner": {
+          "kind": "systemd",
+          "unit": "ipm-internal-dashboard.service"
+        },
+        "entrypoint": null
+      },
+      "first": {
+        "id": "1a05958c-8bf1-56af-a432-253770c412a9",
+        "candybarId": "01a1794f-2d49-7198-9039-57a6bbc85e42",
+        "trigger": "scheduled",
+        "tickId": "tick:29883951",
+        "idempotencyKey": "candybar:01a1794f-2d49-7198-9039-57a6bbc85e42:tick:tick:29883951",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "stderrTail": null,
+        "runtimeMs": 31016,
+        "memoryPeakBytes": 84455424,
+        "cpuLoad": 0.3972,
+        "cpuSeconds": null,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null,
+        "startedAt": "2026-10-26T17:51:00.085826+00:00",
+        "finishedAt": "2026-10-26T17:51:31.107108+00:00"
+      },
+      "latest_scheduled": {
+        "id": "74c5e62d-7b81-5a8a-9d94-1bb14c47ea4e",
+        "candybarId": "01a1794f-2d49-7198-9039-57a6bbc85e42",
+        "trigger": "scheduled",
+        "tickId": "tick:29932441",
+        "idempotencyKey": "candybar:01a1794f-2d49-7198-9039-57a6bbc85e42:tick:tick:29932441",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "stderrTail": null,
+        "runtimeMs": 25071,
+        "memoryPeakBytes": 90324992,
+        "cpuLoad": 0.51,
+        "cpuSeconds": 12.785846,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null,
+        "startedAt": "2026-11-29T10:01:00.078349+00:00",
+        "finishedAt": "2026-11-29T10:01:25.155192+00:00"
+      },
+      "next_fire": "2026-11-29T10:06:00+00:00",
+      "native_command_exit": 0,
+      "native": {
+        "NextElapseUSecRealtime": "",
+        "LoadState": "loaded",
+        "ActiveState": "inactive",
+        "SubState": "dead",
+        "FragmentPath": "/home/delorenj/.config/systemd/user/ipm-internal-dashboard.timer",
+        "UnitFileState": "disabled"
+      },
+      "effect_excerpt": "internal-dashboard: wrote /home/delorenj/.local/state/ipm-internal-dashboard/site/snapshot.json; every source ok",
+      "effect_journal_exit": 0,
+      "effect_window": {
+        "from": "2026-11-29T10:01:00.078349+00:00",
+        "to": "2026-11-29T10:01:25.155192+00:00"
+      }
+    },
+    {
+      "name": "james-brennan-billing-ledger",
+      "definition": {
+        "id": "01a1794e-f599-791a-8124-8b1be3c81de7",
+        "name": "james-brennan-billing-ledger",
+        "schedule": "17 6 * * *",
+        "timezone": "America/New_York",
+        "enabled": false,
+        "archived": false
+      },
+      "runner": {
+        "runner": {
+          "kind": "systemd",
+          "unit": "james-brennan-billing-ledger.service"
+        },
+        "entrypoint": null
+      },
+      "first": {
+        "id": "59ad9862-9f18-5656-9636-c94f9adbe653",
+        "candybarId": "01a1794e-f599-791a-8124-8b1be3c81de7",
+        "trigger": "scheduled",
+        "tickId": "tick:29884937",
+        "idempotencyKey": "candybar:01a1794e-f599-791a-8124-8b1be3c81de7:tick:tick:29884937",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "stderrTail": null,
+        "runtimeMs": 2419,
+        "memoryPeakBytes": 36081664,
+        "cpuLoad": 0.1216,
+        "cpuSeconds": null,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null,
+        "startedAt": "2026-10-27T10:17:00.093232+00:00",
+        "finishedAt": "2026-10-27T10:17:02.516969+00:00"
+      },
+      "latest_scheduled": {
+        "id": "ce263a9d-614e-5fb8-b33d-7895dc72f9dc",
+        "candybarId": "01a1794e-f599-791a-8124-8b1be3c81de7",
+        "trigger": "scheduled",
+        "tickId": "tick:29887817",
+        "idempotencyKey": "candybar:01a1794e-f599-791a-8124-8b1be3c81de7:tick:tick:29887817",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "stderrTail": null,
+        "runtimeMs": 2354,
+        "memoryPeakBytes": 25645056,
+        "cpuLoad": 0.1349,
+        "cpuSeconds": null,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null,
+        "startedAt": "2026-10-29T10:17:00.089481+00:00",
+        "finishedAt": "2026-10-29T10:17:02.449743+00:00"
+      },
+      "next_fire": null,
+      "native_command_exit": 0,
+      "native": {
+        "NextElapseUSecRealtime": "",
+        "LoadState": "not-found",
+        "ActiveState": "inactive",
+        "SubState": "dead",
+        "FragmentPath": "",
+        "UnitFileState": ""
+      },
+      "effect_excerpt": "",
+      "effect_journal_exit": 0,
+      "effect_window": {
+        "from": "2026-10-29T10:17:00.089481+00:00",
+        "to": "2026-10-29T10:17:02.449743+00:00"
+      }
+    },
+    {
+      "name": "sync-jim-dropbox",
+      "definition": {
+        "id": "01a1794f-e281-7276-ba6a-cd58a1050dd5",
+        "name": "sync-jim-dropbox",
+        "schedule": "*/10 * * * *",
+        "timezone": "UTC",
+        "enabled": false,
+        "archived": true
+      },
+      "runner": {
+        "runner": {
+          "kind": "systemd",
+          "unit": "sync-jim-dropbox.service"
+        },
+        "entrypoint": null
+      },
+      "first": {
+        "id": "358acc4f-86d9-5432-9978-7af68e3fadd6",
+        "candybarId": "01a1794f-e281-7276-ba6a-cd58a1050dd5",
+        "trigger": "scheduled",
+        "tickId": "tick:29883950",
+        "idempotencyKey": "candybar:01a1794f-e281-7276-ba6a-cd58a1050dd5:tick:tick:29883950",
+        "result": "fail",
+        "exitCode": 2,
+        "errorMessage": "unit sync-jim-dropbox.service failed: Result=exit-code, exit status 2",
+        "stderrTail": "usage: curator.py [-h] {architect,file,plan,apply,serve} ...\ncurator.py: error: argument command: invalid choice: '/home/delorenj/code/AutomaticAI/Prospects/JamesBrennan' (choose from architect, file, plan, apply, serve)",
+        "runtimeMs": 34298,
+        "memoryPeakBytes": 21659648,
+        "cpuLoad": 0.0088,
+        "cpuSeconds": null,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null,
+        "startedAt": "2026-10-26T17:50:00.260694+00:00",
+        "finishedAt": "2026-10-26T17:50:34.567890+00:00"
+      },
+      "latest_scheduled": {
+        "id": "79904557-c0a8-587b-9bce-46ff7110baea",
+        "candybarId": "01a1794f-e281-7276-ba6a-cd58a1050dd5",
+        "trigger": "scheduled",
+        "tickId": "tick:29908560",
+        "idempotencyKey": "candybar:01a1794f-e281-7276-ba6a-cd58a1050dd5:tick:tick:29908560",
+        "result": "fail",
+        "exitCode": 2,
+        "errorMessage": "unit sync-jim-dropbox.service failed: Result=exit-code, exit status 2",
+        "stderrTail": "/home/delorenj/.local/share/mise/installs/python/3.14/bin/python3: can't open file '/home/delorenj/code/DeLoDocs/_vault/scripts/curator.py': [Errno 2] No such file or directory",
+        "runtimeMs": 33893,
+        "memoryPeakBytes": 63926272,
+        "cpuLoad": 0.0066,
+        "cpuSeconds": 0.22238,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null,
+        "startedAt": "2026-11-12T20:00:00.856613+00:00",
+        "finishedAt": "2026-11-12T20:00:34.764944+00:00"
+      },
+      "next_fire": null,
+      "native_command_exit": 0,
+      "native": {
+        "NextElapseUSecRealtime": "",
+        "LoadState": "loaded",
+        "ActiveState": "inactive",
+        "SubState": "dead",
+        "FragmentPath": "/home/delorenj/.config/systemd/user/sync-jim-dropbox.timer",
+        "UnitFileState": "disabled"
+      },
+      "effect_excerpt": "",
+      "effect_journal_exit": 0,
+      "effect_window": {
+        "from": "2026-11-12T20:00:00.856613+00:00",
+        "to": "2026-11-12T20:00:34.764944+00:00"
+      },
+      "current_cause_matches_first": false
+    },
+    {
+      "name": "activity-report-james-brennan",
+      "definition": {
+        "id": "01a1794e-fa97-7ce1-ba2e-728f2f612795",
+        "name": "activity-report-james-brennan",
+        "schedule": "30 3 * * *",
+        "timezone": "America/New_York",
+        "enabled": true,
+        "archived": false
+      },
+      "runner": {
+        "runner": {
+          "kind": "systemd",
+          "unit": "activity-report@james-brennan.service"
+        },
+        "entrypoint": null
+      },
+      "first": {
+        "id": "34c89c49-bf35-5452-be33-4cf8247f2814",
+        "candybarId": "01a1794e-fa97-7ce1-ba2e-728f2f612795",
+        "trigger": "scheduled",
+        "tickId": "tick:29884770",
+        "idempotencyKey": "candybar:01a1794e-fa97-7ce1-ba2e-728f2f612795:tick:tick:29884770",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "stderrTail": null,
+        "runtimeMs": 456482,
+        "memoryPeakBytes": 553046016,
+        "cpuLoad": 0.0557,
+        "cpuSeconds": null,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null,
+        "startedAt": "2026-10-27T07:30:00.241137+00:00",
+        "finishedAt": "2026-10-27T07:37:36.728794+00:00"
+      },
+      "latest_scheduled": {
+        "id": "c09b67dd-3d6e-5602-ab20-fcebc220ae7c",
+        "candybarId": "01a1794e-fa97-7ce1-ba2e-728f2f612795",
+        "trigger": "scheduled",
+        "tickId": "tick:29932350",
+        "idempotencyKey": "candybar:01a1794e-fa97-7ce1-ba2e-728f2f612795:tick:tick:29932350",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "stderrTail": null,
+        "runtimeMs": 337929,
+        "memoryPeakBytes": 683134976,
+        "cpuLoad": 0.0757,
+        "cpuSeconds": 25.587529,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null,
+        "startedAt": "2026-11-29T08:30:00.097907+00:00",
+        "finishedAt": "2026-11-29T08:35:38.032227+00:00"
+      },
+      "next_fire": "2026-11-30T08:30:00+00:00",
+      "native_command_exit": 0,
+      "native": {
+        "NextElapseUSecRealtime": "",
+        "LoadState": "loaded",
+        "ActiveState": "inactive",
+        "SubState": "dead",
+        "FragmentPath": "/home/delorenj/.config/systemd/user/activity-report@.timer",
+        "UnitFileState": "disabled"
+      },
+      "effect_excerpt": "2026-11-29T08:30:01Z  ===== James Brennan (james-brennan) internal, run fda864c6-9734-48d1-977b-ca1b96a13974, label 2026-11-29T0330 [dry run] =====\n2026-11-29T08:30:04Z  composing internal (headless, scoped tool grant, automaticai/personal/claude-opus-5.5 via https://api.automaticai.io, timeout 30m)\nevent: /home/delorenj/code/james-brennan/runtime/activity-report/james-brennan/2026-11-29T0330-internal.event.json (32461 bytes, internal, run fda864c6-9734-48d1-977b-ca1b96a13974, dry_run=true) \u2014 contract ok\n2026-11-29T08:33:22Z  dry run: skipping verify, portal, retain and the durable copy\n2026-11-29T08:33:22Z  ===== internal done =====\n2026-11-29T08:33:22Z  ===== James Brennan (james-brennan) external, run fda864c6-9734-48d1-977b-ca1b96a13974, label 2026-11-29T0330 [dry run] =====\n2026-11-29T08:33:24Z  composing external (headless, scoped tool grant, automaticai/personal/claude-opus-5.5 via https://api.automaticai.io, timeout 30m)\nevent: /home/delorenj/code/james-brennan/runtime/activity-report/james-brennan/2026-11-29T0333-external.event.json (11604 bytes, external, run fda864c6-9734-48d1-977b-ca1b96a13974, dry_run=true) \u2014 contract ok\n2026-11-29T08:35:38Z  dry run: skipping verify, portal, retain and the durable copy\n2026-11-29T08:35:38Z  ===== external done =====",
+      "effect_journal_exit": 0,
+      "effect_window": {
+        "from": "2026-11-29T08:30:00.097907+00:00",
+        "to": "2026-11-29T08:35:38.032227+00:00"
+      }
+    },
+    {
+      "name": "james-brennan-nightly-suite",
+      "definition": {
+        "id": "01a1794e-ff4b-76df-8851-99231980004b",
+        "name": "james-brennan-nightly-suite",
+        "schedule": "11 3 * * *",
+        "timezone": "America/New_York",
+        "enabled": true,
+        "archived": false
+      },
+      "runner": {
+        "runner": {
+          "kind": "systemd",
+          "unit": "james-brennan-nightly-suite.service"
+        },
+        "entrypoint": null
+      },
+      "first": {
+        "id": "86a07db2-2f33-55fc-bd0c-264e180ac0ce",
+        "candybarId": "01a1794e-ff4b-76df-8851-99231980004b",
+        "trigger": "scheduled",
+        "tickId": "tick:29884751",
+        "idempotencyKey": "candybar:01a1794e-ff4b-76df-8851-99231980004b:tick:tick:29884751",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "stderrTail": null,
+        "runtimeMs": 16511,
+        "memoryPeakBytes": 20582400,
+        "cpuLoad": 0.0168,
+        "cpuSeconds": null,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null,
+        "startedAt": "2026-10-27T07:11:00.071365+00:00",
+        "finishedAt": "2026-10-27T07:11:16.587806+00:00"
+      },
+      "latest_scheduled": {
+        "id": "ae9f8272-23dc-50d2-808c-6c21b7081f0b",
+        "candybarId": "01a1794e-ff4b-76df-8851-99231980004b",
+        "trigger": "scheduled",
+        "tickId": "tick:29932331",
+        "idempotencyKey": "candybar:01a1794e-ff4b-76df-8851-99231980004b:tick:tick:29932331",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "stderrTail": null,
+        "runtimeMs": 14825,
+        "memoryPeakBytes": 21544960,
+        "cpuLoad": 0.0188,
+        "cpuSeconds": 0.278082,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null,
+        "startedAt": "2026-11-29T08:11:00.050808+00:00",
+        "finishedAt": "2026-11-29T08:11:14.881077+00:00"
+      },
+      "next_fire": "2026-11-30T08:11:00+00:00",
+      "native_command_exit": 0,
+      "native": {
+        "NextElapseUSecRealtime": "",
+        "LoadState": "loaded",
+        "ActiveState": "inactive",
+        "SubState": "dead",
+        "FragmentPath": "/home/delorenj/.config/systemd/user/james-brennan-nightly-suite.timer",
+        "UnitFileState": "disabled"
+      },
+      "effect_excerpt": "james-brennan-nightly: nightly-suite.sh from origin/main@f2773e13\nnightly-suite: dispatched test.yml on main; waiting for the run to register\nnightly-suite: run registered: 46241384114 https://github.com/AutomaticAI-io/james-brennan/actions/runs/46241384114",
+      "effect_journal_exit": 0,
+      "effect_window": {
+        "from": "2026-11-29T08:11:00.050808+00:00",
+        "to": "2026-11-29T08:11:14.881077+00:00"
+      }
+    },
+    {
+      "name": "james-brennan-daily-update",
+      "definition": {
+        "id": "01a1794f-0409-7e1b-9f3d-243f63edf8da",
+        "name": "james-brennan-daily-update",
+        "schedule": "0 3 * * *",
+        "timezone": "America/New_York",
+        "enabled": true,
+        "archived": false
+      },
+      "runner": {
+        "runner": {
+          "kind": "systemd",
+          "unit": "james-brennan-daily-update.service"
+        },
+        "entrypoint": null
+      },
+      "first": {
+        "id": "b7b0b9ba-be0e-5d1c-aea7-4f820b0f1ef4",
+        "candybarId": "01a1794f-0409-7e1b-9f3d-243f63edf8da",
+        "trigger": "scheduled",
+        "tickId": "tick:29884740",
+        "idempotencyKey": "candybar:01a1794f-0409-7e1b-9f3d-243f63edf8da:tick:tick:29884740",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "stderrTail": null,
+        "runtimeMs": 558391,
+        "memoryPeakBytes": 8182484992,
+        "cpuLoad": 0.0829,
+        "cpuSeconds": null,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null,
+        "startedAt": "2026-10-27T07:00:00.567982+00:00",
+        "finishedAt": "2026-10-27T07:09:18.963401+00:00"
+      },
+      "latest_scheduled": {
+        "id": "1006935f-4f2d-5662-b419-3266ffc9f794",
+        "candybarId": "01a1794f-0409-7e1b-9f3d-243f63edf8da",
+        "trigger": "scheduled",
+        "tickId": "tick:29932320",
+        "idempotencyKey": "candybar:01a1794f-0409-7e1b-9f3d-243f63edf8da:tick:tick:29932320",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "stderrTail": null,
+        "runtimeMs": 555685,
+        "memoryPeakBytes": 587624448,
+        "cpuLoad": 0.0463,
+        "cpuSeconds": 25.736583,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null,
+        "startedAt": "2026-11-29T08:00:00.205028+00:00",
+        "finishedAt": "2026-11-29T08:09:15.895625+00:00"
+      },
+      "next_fire": "2026-11-30T08:00:00+00:00",
+      "native_command_exit": 0,
+      "native": {
+        "NextElapseUSecRealtime": "",
+        "LoadState": "loaded",
+        "ActiveState": "inactive",
+        "SubState": "dead",
+        "FragmentPath": "/home/delorenj/.config/systemd/user/james-brennan-daily-update.timer",
+        "UnitFileState": "disabled"
+      },
+      "effect_excerpt": "verified internal update for 2026-11-28 (4547 chars) -> 01d5237c-472a-546f-a75b-ac4533c89d90\nverified client update for 2026-11-28 (1257 chars) -> b2d3ae64-e92d-57d7-9a90-a546f99afe4f",
+      "effect_journal_exit": 0,
+      "effect_window": {
+        "from": "2026-11-29T08:00:00.205028+00:00",
+        "to": "2026-11-29T08:09:15.895625+00:00"
+      }
+    },
+    {
+      "name": "james-brennan-nightly-fix",
+      "definition": {
+        "id": "01a1794f-0892-771f-8913-9184703c932a",
+        "name": "james-brennan-nightly-fix",
+        "schedule": "23 4 * * *",
+        "timezone": "America/New_York",
+        "enabled": true,
+        "archived": false
+      },
+      "runner": {
+        "runner": {
+          "kind": "systemd",
+          "unit": "james-brennan-nightly-fix.service"
+        },
+        "entrypoint": null
+      },
+      "first": {
+        "id": "f7b6c193-ac96-5a79-80c4-67bad07ea277",
+        "candybarId": "01a1794f-0892-771f-8913-9184703c932a",
+        "trigger": "scheduled",
+        "tickId": "tick:29884823",
+        "idempotencyKey": "candybar:01a1794f-0892-771f-8913-9184703c932a:tick:tick:29884823",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "stderrTail": null,
+        "runtimeMs": 2297,
+        "memoryPeakBytes": 21016576,
+        "cpuLoad": 0.0488,
+        "cpuSeconds": null,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null,
+        "startedAt": "2026-10-27T08:23:00.064256+00:00",
+        "finishedAt": "2026-10-27T08:23:02.365903+00:00"
+      },
+      "latest_scheduled": {
+        "id": "83388c5f-dc5d-5d4d-8bdf-2399ee198dce",
+        "candybarId": "01a1794f-0892-771f-8913-9184703c932a",
+        "trigger": "scheduled",
+        "tickId": "tick:29932403",
+        "idempotencyKey": "candybar:01a1794f-0892-771f-8913-9184703c932a:tick:tick:29932403",
+        "result": "success",
+        "exitCode": 0,
+        "errorMessage": null,
+        "stderrTail": null,
+        "runtimeMs": 1450,
+        "memoryPeakBytes": 19865600,
+        "cpuLoad": 0.0714,
+        "cpuSeconds": 0.103528,
+        "gpuLoad": 0.0,
+        "tokenSpend": 0,
+        "costUsd": null,
+        "startedAt": "2026-11-29T09:23:00.066702+00:00",
+        "finishedAt": "2026-11-29T09:23:01.522034+00:00"
+      },
+      "next_fire": "2026-11-30T09:23:00+00:00",
+      "native_command_exit": 0,
+      "native": {
+        "NextElapseUSecRealtime": "",
+        "LoadState": "loaded",
+        "ActiveState": "inactive",
+        "SubState": "dead",
+        "FragmentPath": "/home/delorenj/.config/systemd/user/james-brennan-nightly-fix.timer",
+        "UnitFileState": "disabled"
+      },
+      "effect_excerpt": "james-brennan-nightly: nightly-fix.sh from origin/main@f2773e13\nnightly-fix: tonight's suite is GREEN (run 46241384114, window since 2026-11-28T23:00:00Z); nothing to fix",
+      "effect_journal_exit": 0,
+      "effect_window": {
+        "from": "2026-11-29T09:23:00.066702+00:00",
+        "to": "2026-11-29T09:23:01.522034+00:00"
+      }
+    }
+  ],
+  "historical_order": [
+    {
+      "candybarId": "01a1794f-2891-7b02-aad7-ea8971e0c95a",
+      "name": "ipm-metrics",
+      "schedule": "*/5 * * * *",
+      "fireTime": "2026-10-26T17:45:00+00:00",
+      "state": "past",
+      "lastResult": "success",
+      "skipped": false,
+      "noise": false
+    },
+    {
+      "candybarId": "01a1794f-2d49-7198-9039-57a6bbc85e42",
+      "name": "ipm-internal-dashboard",
+      "schedule": "1-59/5 * * * *",
+      "fireTime": "2026-10-26T17:46:00+00:00",
+      "state": "past",
+      "skipped": false,
+      "noise": false
+    },
+    {
+      "candybarId": "01a1794f-2891-7b02-aad7-ea8971e0c95a",
+      "name": "ipm-metrics",
+      "schedule": "*/5 * * * *",
+      "fireTime": "2026-10-26T17:50:00+00:00",
+      "state": "past",
+      "lastResult": "success",
+      "skipped": false,
+      "noise": false
+    },
+    {
+      "candybarId": "01a1794f-2d49-7198-9039-57a6bbc85e42",
+      "name": "ipm-internal-dashboard",
+      "schedule": "1-59/5 * * * *",
+      "fireTime": "2026-10-26T17:51:00+00:00",
+      "state": "past",
+      "lastResult": "success",
+      "skipped": false,
+      "noise": false
+    },
+    {
+      "candybarId": "01a1794f-2891-7b02-aad7-ea8971e0c95a",
+      "name": "ipm-metrics",
+      "schedule": "*/5 * * * *",
+      "fireTime": "2026-10-26T17:55:00+00:00",
+      "state": "past",
+      "lastResult": "success",
+      "skipped": false,
+      "noise": false
+    },
+    {
+      "candybarId": "01a1794f-2d49-7198-9039-57a6bbc85e42",
+      "name": "ipm-internal-dashboard",
+      "schedule": "1-59/5 * * * *",
+      "fireTime": "2026-10-26T17:56:00+00:00",
+      "state": "past",
+      "lastResult": "success",
+      "skipped": false,
+      "noise": false
+    }
+  ],
+  "archive_events": [
+    {
+      "id": "04d11daf-8a27-457d-b502-1db89eb4ee44",
+      "data": {
+        "name": "ipm-metrics",
+        "changes": {
+          "enabled": false,
+          "archived": true
+        },
+        "candybar_id": "01a1794f-2891-7b02-aad7-ea8971e0c95a",
+        "schema_version": 1
+      },
+      "kind": "event",
+      "time": "2026-11-12T20:02:30.994415Z",
+      "type": "bloodbank.cron.candybar.updated",
+      "actor": {
+        "cli": null,
+        "type": "scheduler",
+        "model": null,
+        "agent_id": "candybar.scheduler",
+        "provider": null
+      },
+      "domain": "cron",
+      "source": "urn:33god:service:candybar",
+      "service": "candybar",
+      "subject": "bloodbank.evt.cron.candybar.updated",
+      "producer": "candybar",
+      "schemaref": "bloodbank.cron.candybar.updated.v1",
+      "dataschema": "apicurio://holyfields/bloodbank.cron.candybar.updated/versions/1",
+      "causationid": null,
+      "specversion": "1.0",
+      "ordering_key": "candybar:01a1794f-2891-7b02-aad7-ea8971e0c95a",
+      "correlationid": "04d11daf-8a27-457d-b502-1db89eb4ee44",
+      "datacontenttype": "application/json"
+    },
+    {
+      "id": "23486226-283c-4851-86f2-cbf1681346ca",
+      "data": {
+        "name": "sync-jim-dropbox",
+        "changes": {
+          "enabled": false,
+          "archived": true
+        },
+        "candybar_id": "01a1794f-e281-7276-ba6a-cd58a1050dd5",
+        "schema_version": 1
+      },
+      "kind": "event",
+      "time": "2026-11-12T20:03:28.180163Z",
+      "type": "bloodbank.cron.candybar.updated",
+      "actor": {
+        "cli": null,
+        "type": "scheduler",
+        "model": null,
+        "agent_id": "candybar.scheduler",
+        "provider": null
+      },
+      "domain": "cron",
+      "source": "urn:33god:service:candybar",
+      "service": "candybar",
+      "subject": "bloodbank.evt.cron.candybar.updated",
+      "producer": "candybar",
+      "schemaref": "bloodbank.cron.candybar.updated.v1",
+      "dataschema": "apicurio://holyfields/bloodbank.cron.candybar.updated/versions/1",
+      "causationid": null,
+      "specversion": "1.0",
+      "ordering_key": "candybar:01a1794f-e281-7276-ba6a-cd58a1050dd5",
+      "correlationid": "23486226-283c-4851-86f2-cbf1681346ca",
+      "datacontenttype": "application/json"
+    }
+  ],
+  "activity_manual": [
+    {
+      "id": "448be33a-f525-4d3c-8690-4d51c1ca6676",
+      "candybarId": "01a1794e-fa97-7ce1-ba2e-728f2f612795",
+      "trigger": "manual",
+      "tickId": null,
+      "idempotencyKey": "candybar:01a1794e-fa97-7ce1-ba2e-728f2f612795:manual:1f6a38f9-1626-41b5-9593-3c1fb0f97179",
+      "result": "fail",
+      "exitCode": 2,
+      "errorMessage": "unit activity-report@james-brennan.service failed: Result=exit-code, exit status 2",
+      "stderrTail": " a30d843f-1172-4e24-9c5a-9646ff93e696, dry_run=true) \u2014 contract ok\ncheck:   rc 0  PASS  bloodbank.project.activity.recorded\npublish: rc 0  bb-emit: published bloodbank.project.activity.recorded -> bloodbank.evt.project.activity.recorded (corr=a30d843f)\nrecord:  /home/delorenj/code/james-brennan/runtime/activity-report/james-brennan/2026-10-26T1352-external.emit.json\n2026-10-26T17:56:34Z  dry run: skipping verify, portal, retain and the durable copy\n2026-10-26T17:56:34Z  ===== external done =====",
+      "runtimeMs": 636330,
+      "memoryPeakBytes": 501243904,
+      "cpuLoad": 0.0573,
+      "cpuSeconds": null,
+      "gpuLoad": 0.0,
+      "tokenSpend": 0,
+      "costUsd": null,
+      "startedAt": "2026-10-26T17:45:58.320273+00:00",
+      "finishedAt": "2026-10-26T17:56:34.657478+00:00"
+    }
+  ],
+  "cutover_events": [
+    {
+      "name": "ipm-metrics",
+      "events": [
+        {
+          "id": "858b7d6b-7dbf-49f5-b19a-df7d2c63175f",
+          "type": "bloodbank.cron.candybar.updated",
+          "time": "2026-10-26T17:43:13.832278Z",
+          "data": {
+            "name": "ipm-metrics",
+            "changes": {
+              "enabled": true
+            },
+            "candybar_id": "01a1794f-2891-7b02-aad7-ea8971e0c95a",
+            "schema_version": 1
+          }
+        },
+        {
+          "id": "55436073-59e5-4b88-a9ab-35693fc0981d",
+          "type": "bloodbank.cron.candybar.created",
+          "time": "2026-10-26T17:43:13.297703Z",
+          "data": {
+            "name": "ipm-metrics",
+            "tags": [
+              "migrated",
+              "james-brennan"
+            ],
+            "noise": false,
+            "enabled": false,
+            "schedule": "*/5 * * * *",
+            "timezone": "America/New_York",
+            "candybar_id": "01a1794f-2891-7b02-aad7-ea8971e0c95a",
+            "description": "Migrated ipm-metrics systemd user service (wave 7.14)",
+            "schema_version": 1
+          }
+        }
+      ],
+      "count": 6
+    },
+    {
+      "name": "ipm-internal-dashboard",
+      "events": [
+        {
+          "id": "a20752cd-f9c1-4245-bfc8-200e3f400d4e",
+          "type": "bloodbank.cron.candybar.updated",
+          "time": "2026-10-26T17:43:15.059115Z",
+          "data": {
+            "name": "ipm-internal-dashboard",
+            "changes": {
+              "enabled": true
+            },
+            "candybar_id": "01a1794f-2d49-7198-9039-57a6bbc85e42",
+            "schema_version": 1
+          }
+        },
+        {
+          "id": "8669fb30-a7f6-4be2-b1bb-a5a4ea0f5620",
+          "type": "bloodbank.cron.candybar.created",
+          "time": "2026-10-26T17:43:14.505716Z",
+          "data": {
+            "name": "ipm-internal-dashboard",
+            "tags": [
+              "migrated",
+              "james-brennan"
+            ],
+            "noise": false,
+            "enabled": false,
+            "schedule": "1-59/5 * * * *",
+            "timezone": "America/New_York",
+            "candybar_id": "01a1794f-2d49-7198-9039-57a6bbc85e42",
+            "description": "Migrated ipm-internal-dashboard systemd user service (wave 7.14)",
+            "schema_version": 1
+          }
+        }
+      ],
+      "count": 4
+    },
+    {
+      "name": "james-brennan-billing-ledger",
+      "events": [
+        {
+          "id": "62976238-4134-4956-87d4-eb7583ed49f4",
+          "type": "bloodbank.cron.candybar.updated",
+          "time": "2026-10-26T17:43:00.811950Z",
+          "data": {
+            "name": "james-brennan-billing-ledger",
+            "changes": {
+              "enabled": true
+            },
+            "candybar_id": "01a1794e-f599-791a-8124-8b1be3c81de7",
+            "schema_version": 1
+          }
+        },
+        {
+          "id": "d5630f90-b6ce-4aa7-8ec3-169b38565505",
+          "type": "bloodbank.cron.candybar.created",
+          "time": "2026-10-26T17:43:00.250008Z",
+          "data": {
+            "name": "james-brennan-billing-ledger",
+            "tags": [
+              "migrated",
+              "james-brennan"
+            ],
+            "noise": false,
+            "enabled": false,
+            "schedule": "17 6 * * *",
+            "timezone": "America/New_York",
+            "candybar_id": "01a1794e-f599-791a-8124-8b1be3c81de7",
+            "description": "Migrated james-brennan-billing-ledger systemd user service (wave 7.14)",
+            "schema_version": 1
+          }
+        }
+      ],
+      "count": 4
+    },
+    {
+      "name": "sync-jim-dropbox",
+      "events": [
+        {
+          "id": "332f565e-774d-48e5-bd8b-3af5b7b8eedf",
+          "type": "bloodbank.cron.candybar.updated",
+          "time": "2026-10-26T17:44:01.446993Z",
+          "data": {
+            "name": "sync-jim-dropbox",
+            "changes": {
+              "enabled": true
+            },
+            "candybar_id": "01a1794f-e281-7276-ba6a-cd58a1050dd5",
+            "schema_version": 1
+          }
+        },
+        {
+          "id": "de4057c7-472f-42bd-96f1-52bab70ed683",
+          "type": "bloodbank.cron.candybar.created",
+          "time": "2026-10-26T17:44:00.897823Z",
+          "data": {
+            "name": "sync-jim-dropbox",
+            "tags": [
+              "migrated",
+              "james-brennan"
+            ],
+            "noise": false,
+            "enabled": false,
+            "schedule": "*/10 * * * *",
+            "timezone": "UTC",
+            "candybar_id": "01a1794f-e281-7276-ba6a-cd58a1050dd5",
+            "description": "Migrated sync-jim-dropbox systemd user service (wave 7.14)",
+            "schema_version": 1
+          }
+        }
+      ],
+      "count": 4
+    },
+    {
+      "name": "activity-report-james-brennan",
+      "events": [
+        {
+          "id": "eb2256bf-3c01-4ee3-b03f-ce99ee0dd072",
+          "type": "bloodbank.cron.candybar.updated",
+          "time": "2026-10-26T17:43:02.107905Z",
+          "data": {
+            "name": "activity-report-james-brennan",
+            "changes": {
+              "enabled": true
+            },
+            "candybar_id": "01a1794e-fa97-7ce1-ba2e-728f2f612795",
+            "schema_version": 1
+          }
+        },
+        {
+          "id": "940422a9-bf82-432b-8ccb-fdd3d5cfee24",
+          "type": "bloodbank.cron.candybar.created",
+          "time": "2026-10-26T17:43:01.527215Z",
+          "data": {
+            "name": "activity-report-james-brennan",
+            "tags": [
+              "migrated",
+              "james-brennan"
+            ],
+            "noise": false,
+            "enabled": false,
+            "schedule": "30 3 * * *",
+            "timezone": "America/New_York",
+            "candybar_id": "01a1794e-fa97-7ce1-ba2e-728f2f612795",
+            "description": "Migrated activity-report-james-brennan systemd user service (wave 7.14)",
+            "schema_version": 1
+          }
+        }
+      ],
+      "count": 2
+    },
+    {
+      "name": "james-brennan-nightly-suite",
+      "events": [
+        {
+          "id": "9127f02f-7b6d-45ba-8292-d81cbf9ea137",
+          "type": "bloodbank.cron.candybar.updated",
+          "time": "2026-10-26T17:43:03.265403Z",
+          "data": {
+            "name": "james-brennan-nightly-suite",
+            "changes": {
+              "enabled": true
+            },
+            "candybar_id": "01a1794e-ff4b-76df-8851-99231980004b",
+            "schema_version": 1
+          }
+        },
+        {
+          "id": "4e410f87-1b85-4380-8cd1-911392bb843c",
+          "type": "bloodbank.cron.candybar.created",
+          "time": "2026-10-26T17:43:02.731956Z",
+          "data": {
+            "name": "james-brennan-nightly-suite",
+            "tags": [
+              "migrated",
+              "james-brennan"
+            ],
+            "noise": false,
+            "enabled": false,
+            "schedule": "11 3 * * *",
+            "timezone": "America/New_York",
+            "candybar_id": "01a1794e-ff4b-76df-8851-99231980004b",
+            "description": "Migrated james-brennan-nightly-suite systemd user service (wave 7.14)",
+            "schema_version": 1
+          }
+        }
+      ],
+      "count": 4
+    },
+    {
+      "name": "james-brennan-daily-update",
+      "events": [
+        {
+          "id": "5cef0b19-a886-4edc-8d10-c776492fa189",
+          "type": "bloodbank.cron.candybar.updated",
+          "time": "2026-10-26T17:43:04.506630Z",
+          "data": {
+            "name": "james-brennan-daily-update",
+            "changes": {
+              "enabled": true
+            },
+            "candybar_id": "01a1794f-0409-7e1b-9f3d-243f63edf8da",
+            "schema_version": 1
+          }
+        },
+        {
+          "id": "b80d1b6f-0a42-4ebe-9b3f-53394bfe1472",
+          "type": "bloodbank.cron.candybar.created",
+          "time": "2026-10-26T17:43:03.946014Z",
+          "data": {
+            "name": "james-brennan-daily-update",
+            "tags": [
+              "migrated",
+              "james-brennan"
+            ],
+            "noise": false,
+            "enabled": false,
+            "schedule": "0 3 * * *",
+            "timezone": "America/New_York",
+            "candybar_id": "01a1794f-0409-7e1b-9f3d-243f63edf8da",
+            "description": "Migrated james-brennan-daily-update systemd user service (wave 7.14)",
+            "schema_version": 1
+          }
+        }
+      ],
+      "count": 3
+    },
+    {
+      "name": "james-brennan-nightly-fix",
+      "events": [
+        {
+          "id": "a79caa91-a4ea-4de9-835e-6cd6fe473853",
+          "type": "bloodbank.cron.candybar.updated",
+          "time": "2026-10-26T17:43:05.635477Z",
+          "data": {
+            "name": "james-brennan-nightly-fix",
+            "changes": {
+              "enabled": true
+            },
+            "candybar_id": "01a1794f-0892-771f-8913-9184703c932a",
+            "schema_version": 1
+          }
+        },
+        {
+          "id": "8f40de0d-1335-475b-90ca-b292e235233f",
+          "type": "bloodbank.cron.candybar.created",
+          "time": "2026-10-26T17:43:05.106848Z",
+          "data": {
+            "name": "james-brennan-nightly-fix",
+            "tags": [
+              "migrated",
+              "james-brennan"
+            ],
+            "noise": false,
+            "enabled": false,
+            "schedule": "23 4 * * *",
+            "timezone": "America/New_York",
+            "candybar_id": "01a1794f-0892-771f-8913-9184703c932a",
+            "description": "Migrated james-brennan-nightly-fix systemd user service (wave 7.14)",
+            "schema_version": 1
+          }
+        }
+      ],
+      "count": 3
+    }
+  ],
+  "installer_proof": {
+    "kind": "isolated-installer-flow-not-live-effects",
+    "revisions": {
+      "james": "8406417f2626afbb334a254798ca31ab9bd680b4",
+      "docker": "51de44dc32f17c7ede9e0ef8b5f09f2af2ef1013",
+      "zsh": "5b14f145211601984e0d64278c5083d9d6bf40d4",
+      "skills": "0dcddda88004f4aa20964688442612ea22614797"
+    },
+    "billing_current_installer_absent": true,
+    "results": [
+      {
+        "script": "scripts/install-daily-update-timer.sh",
+        "revision": "8406417f2626afbb334a254798ca31ab9bd680b4",
+        "exit": 0,
+        "units": [
+          "james-brennan-daily-update.service",
+          "james-brennan-daily-update.timer"
+        ],
+        "calls": [
+          [
+            "loginctl",
+            "show-user",
+            "private",
+            "--property=Linger"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "james-brennan-daily-update.timer"
+          ]
+        ],
+        "stdout": "installed. Timer NOT enabled: candybar owns the schedule (candybar wave 7.14).\n"
+      },
+      {
+        "script": "scripts/install-nightly-fix-timer.sh",
+        "revision": "8406417f2626afbb334a254798ca31ab9bd680b4",
+        "exit": 0,
+        "units": [
+          "james-brennan-nightly-suite.service",
+          "james-brennan-nightly-suite.timer",
+          "james-brennan-nightly-fix.service",
+          "james-brennan-nightly-fix.timer"
+        ],
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "james-brennan-nightly-suite.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "james-brennan-nightly-fix.timer"
+          ]
+        ],
+        "stdout": "installed. Timers NOT enabled: candybar owns the schedule (candybar wave 7.14).\n"
+      },
+      {
+        "script": "devops/internal-dashboard/install.sh",
+        "revision": "8406417f2626afbb334a254798ca31ab9bd680b4",
+        "exit": 0,
+        "units": [
+          "ipm-internal-dashboard.service",
+          "ipm-internal-dashboard.timer"
+        ],
+        "calls": [
+          [
+            "python3",
+            "/probe/home/code/james-brennan/devops/internal-dashboard/access.py",
+            "--apply"
+          ],
+          [
+            "op",
+            "read",
+            "op://DeLoSecrets/hctygnmcocoutvpcuhh7zf45yq/access_key_id"
+          ],
+          [
+            "curl",
+            "-s",
+            "-o",
+            "/dev/null",
+            "-m",
+            "20",
+            "-w",
+            "%{http_code} %{redirect_url}",
+            "https://ipm-internal.delo.sh/"
+          ],
+          [
+            "payload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-internal-dashboard.timer"
+          ],
+          [
+            "docker",
+            "compose",
+            "-f",
+            "/probe/home/code/james-brennan/devops/internal-dashboard/compose.yml",
+            "up",
+            "-d"
+          ],
+          [
+            "docker",
+            "inspect",
+            "-f",
+            "{{.State.Health.Status}}",
+            "ipm-internal-dashboard"
+          ],
+          [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            "proxy",
+            "curlimages/curl:8.10.1",
+            "-sk",
+            "-o",
+            "/dev/null",
+            "-m",
+            "10",
+            "-w",
+            "%{http_code}",
+            "--connect-to",
+            "ipm-internal.delo.sh:443:traefik:443",
+            "https://ipm-internal.delo.sh/snapshot.json"
+          ]
+        ],
+        "stdout": "1/5 Cloudflare Access in front of ipm-internal.delo.sh\n2/5 Access refuses an anonymous request\n    302 https://private.cloudflareaccess.com/login\n3/5 first snapshot\n4/5 units (candybar owns the schedule, every five minutes)\n    timer NOT enabled: candybar owns the schedule (candybar wave 7.14)\n5/5 nginx behind Traefik\n    Traefik -> nginx answers 200 for /snapshot.json\nDone: https://ipm-internal.delo.sh (one-time PIN to an allowed address)\n"
+      },
+      {
+        "script": "scripts/install-billing-ledger-timer.sh",
+        "revision": "e4bfb2d21ace40506cd65188e798cea93a5c84c2",
+        "exit": 0,
+        "units": [
+          "james-brennan-billing-ledger.service",
+          "james-brennan-billing-ledger.timer"
+        ],
+        "calls": [
+          [
+            "loginctl",
+            "show-user",
+            "private",
+            "--property=Linger"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "james-brennan-billing-ledger.timer"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "list-timers",
+            "james-brennan-billing-ledger.timer",
+            "--no-pager"
+          ]
+        ],
+        "stdout": "installed. Timer NOT enabled: candybar owns the schedule (candybar wave 7.14).\ninstalled. Next firing:\n\nRun it once now and read the journal:\n  systemctl --user start james-brennan-billing-ledger && journalctl --user -u james-brennan-billing-ledger.service -n 20 --no-pager\n"
+      },
+      {
+        "script": "scripts/install-ipm-metrics.sh",
+        "revision": "51de44dc32f17c7ede9e0ef8b5f09f2af2ef1013",
+        "exit": 0,
+        "units": [
+          "ipm-metrics.service",
+          "ipm-metrics.timer"
+        ],
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "ipm-metrics.timer"
+          ]
+        ],
+        "stdout": "installed. Timer NOT enabled: candybar owns the schedule (ledger: systemd:ipm-metrics.timer).\n"
+      },
+      {
+        "script": "systemd/install-sync-jim-dropbox.sh",
+        "revision": "5b14f145211601984e0d64278c5083d9d6bf40d4",
+        "exit": 0,
+        "units": [
+          "sync-jim-dropbox.service",
+          "sync-jim-dropbox.timer"
+        ],
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "is-enabled",
+            "--quiet",
+            "sync-jim-dropbox.timer"
+          ]
+        ],
+        "stdout": "installed. Timer NOT enabled: candybar owns the schedule (ledger: systemd:sync-jim-dropbox).\n"
+      },
+      {
+        "script": "activity-report install-timer",
+        "revision": "0dcddda88004f4aa20964688442612ea22614797",
+        "exit": 0,
+        "calls": [
+          [
+            "systemctl",
+            "--user",
+            "daemon-reload"
+          ],
+          [
+            "systemctl",
+            "--user",
+            "list-timers",
+            "activity-report@james-brennan.timer",
+            "--no-pager",
+            "--all"
+          ],
+          [
+            "loginctl",
+            "show-user",
+            "private",
+            "--property=Linger"
+          ]
+        ],
+        "stdout": "{\n  \"timer\": \"activity-report@james-brennan.timer\",\n  \"units_written\": [\n    \"activity-report@.service\",\n    \"activity-report@.timer\"\n  ],\n  \"dropin\": \"/probe/home/.config/systemd/user/activity-report@james-brennan.timer.d/schedule.conf\",\n  \"dropin_written\": true,\n  \"schedule\": \"*-*-* 03:30:00 America/New_York\",\n  \"scheduler\": \"candybar\",\n  \"linger\": true,\n  \"list_timers\": \"\"\n}\n",
+        "dry_preserved": true
+      }
+    ],
+    "negative_controls": [
+      {
+        "mutation": "enable",
+        "rejected": true,
+        "exit": 97
+      },
+      {
+        "mutation": "start",
+        "rejected": true,
+        "exit": 97
+      },
+      {
+        "mutation": "restart",
+        "rejected": true,
+        "exit": 97
+      },
+      {
+        "mutation": "try-restart",
+        "rejected": true,
+        "exit": 97
+      },
+      {
+        "mutation": "reload-or-restart",
+        "rejected": true,
+        "exit": 97
+      },
+      {
+        "mutation": "preset",
+        "rejected": true,
+        "exit": 97
+      },
+      {
+        "mutation": "add-wants",
+        "rejected": true,
+        "exit": 97
+      },
+      {
+        "mutation": "add-requires",
+        "rejected": true,
+        "exit": 97
+      },
+      {
+        "mutation": "link",
+        "rejected": true,
+        "exit": 97
+      }
+    ]
+  },
+  "installed_source": [
+    {
+      "name": "ipm-metrics",
+      "source": "systemd/user/ipm-metrics.service",
+      "revision": "51de44dc32f17c7ede9e0ef8b5f09f2af2ef1013",
+      "installed": "/home/delorenj/.config/systemd/user/ipm-metrics.service",
+      "source_sha256": "4fb0e955c7116ee5ea65b827b7b086cc37e2a77582c43c3f10b7021ff06e7e08",
+      "installed_sha256": "4fb0e955c7116ee5ea65b827b7b086cc37e2a77582c43c3f10b7021ff06e7e08",
+      "identical": true
+    },
+    {
+      "name": "ipm-internal-dashboard",
+      "source": "devops/internal-dashboard/systemd/ipm-internal-dashboard.service",
+      "revision": "8406417f2626afbb334a254798ca31ab9bd680b4",
+      "installed": "/home/delorenj/.config/systemd/user/ipm-internal-dashboard.service",
+      "source_sha256": "4d5e1a3e70dd67fb4d973ed0a62e6802498e7159aa0572b1c1c12cd9f7579c72",
+      "installed_sha256": "4d5e1a3e70dd67fb4d973ed0a62e6802498e7159aa0572b1c1c12cd9f7579c72",
+      "identical": true
+    },
+    {
+      "name": "sync-jim-dropbox",
+      "source": "systemd/sync-jim-dropbox.service",
+      "revision": "5b14f145211601984e0d64278c5083d9d6bf40d4",
+      "installed": "/home/delorenj/.config/systemd/user/sync-jim-dropbox.service",
+      "source_sha256": "9fd6bd0a307e6a1e4021cb041dfa2781f58d737d4605b86eb6a86b6f496caaf1",
+      "installed_sha256": "9fd6bd0a307e6a1e4021cb041dfa2781f58d737d4605b86eb6a86b6f496caaf1",
+      "identical": true
+    },
+    {
+      "name": "activity-report",
+      "source": "activity-report/assets/systemd/activity-report@.service",
+      "revision": "0dcddda88004f4aa20964688442612ea22614797",
+      "installed": "/home/delorenj/.config/systemd/user/activity-report@.service",
+      "source_sha256": "4a3bf1a3db94f6deb51248e64c738dc5e5a4288581727b6ebccbfa17f5096c8c",
+      "installed_sha256": "4a3bf1a3db94f6deb51248e64c738dc5e5a4288581727b6ebccbfa17f5096c8c",
+      "identical": true
+    },
+    {
+      "name": "james-brennan-daily-update",
+      "source": "systemd/james-brennan-daily-update.service",
+      "revision": "8406417f2626afbb334a254798ca31ab9bd680b4",
+      "installed": "/home/delorenj/.config/systemd/user/james-brennan-daily-update.service",
+      "source_sha256": "23cee571348420f2fc55fdd37c3befff408117a43628fdee2d3c13439dfb5e53",
+      "installed_sha256": "23cee571348420f2fc55fdd37c3befff408117a43628fdee2d3c13439dfb5e53",
+      "identical": true
+    },
+    {
+      "name": "james-brennan-nightly-suite",
+      "source": "systemd/james-brennan-nightly-suite.service",
+      "revision": "8406417f2626afbb334a254798ca31ab9bd680b4",
+      "installed": "/home/delorenj/.config/systemd/user/james-brennan-nightly-suite.service",
+      "source_sha256": "e3c7322ca8e1cb47c761e940358d8629e402cb84a4b41232d5776eed3b1f6145",
+      "installed_sha256": "e3c7322ca8e1cb47c761e940358d8629e402cb84a4b41232d5776eed3b1f6145",
+      "identical": true
+    },
+    {
+      "name": "james-brennan-nightly-fix",
+      "source": "systemd/james-brennan-nightly-fix.service",
+      "revision": "8406417f2626afbb334a254798ca31ab9bd680b4",
+      "installed": "/home/delorenj/.config/systemd/user/james-brennan-nightly-fix.service",
+      "source_sha256": "10b1c12d8f6016ef2880305dc6e8e6c699f47dc18260b2a71072ce261e56e62b",
+      "installed_sha256": "10b1c12d8f6016ef2880305dc6e8e6c699f47dc18260b2a71072ce261e56e62b",
+      "identical": true
+    },
+    {
+      "name": "schedule",
+      "path": "/home/delorenj/.config/systemd/user/activity-report@james-brennan.timer.d/schedule.conf",
+      "sha256": "6b5282254af1e9503cac59e55b66661f2412bd9fdf3191ba97d4632e95471737",
+      "text": "[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:30:00 America/New_York\n"
+    },
+    {
+      "name": "dry",
+      "path": "/home/delorenj/.config/systemd/user/activity-report@james-brennan.service.d/dry.conf",
+      "sha256": "4ae6e1cf3b45919f5e20527be4f31685774d628231707e6209006eab8a9ee4e2",
+      "text": "[Service]\nEnvironment=ACTIVITY_REPORT_DRY=1\n"
+    }
+  ],
+  "checks": {
+    "base_sha": "7f618e8fca990ad50a1ff1c5e6e41e04ce9e9c05",
+    "focused": {
+      "exit": 0,
+      "passed": 141,
+      "skipped": 7,
+      "selection": [
+        "tests/test_migrate_ops.py",
+        "tests/test_migrate_ledger_native.py",
+        "tests/test_systemd_runner.py",
+        "tests/test_api_timezone.py",
+        "tests/test_wave8_acceptance.py"
+      ]
+    },
+    "full_baseline": {
+      "exit": 1,
+      "passed": 2357,
+      "failed": 10,
+      "skipped": 89
+    },
+    "full_candidate": {
+      "exit": 1,
+      "passed": 2363,
+      "failed": 10,
+      "skipped": 89
+    },
+    "ruff_full": {
+      "exit": 1,
+      "findings": 102,
+      "baseline_identical": true
+    },
+    "ruff_owned": {
+      "exit": 0
+    },
+    "activity_owner": {
+      "exit": 0,
+      "tests": 291,
+      "skipped": 5,
+      "environment": "copied tracked skill, PYTHONPATH=absolute copied scripts path; first default harness attempt failed 19 tests missing ar package"
+    },
+    "ipm_owner": {
+      "exit": 0,
+      "passed": 4
+    },
+    "dashboard_owner": {
+      "exit": 0,
+      "passed": 15
+    },
+    "billing_retirement_owner": {
+      "exit": 0,
+      "passed": 6
+    },
+    "independent_spec_review": "pending parent",
+    "independent_quality_review": "pending parent"
+  },
+  "publication": [
+    {
+      "repo": "/home/delorenj/docker",
+      "source": "fe111c627fd3a1af525c9765b33f4f5c31cda69e",
+      "remote": {
+        "exit": 0,
+        "out": "51de44dc32f17c7ede9e0ef8b5f09f2af2ef1013\trefs/heads/main",
+        "err": ""
+      },
+      "ancestor": {
+        "exit": 0,
+        "out": "",
+        "err": ""
+      },
+      "head": {
+        "exit": 0,
+        "out": "51de44dc32f17c7ede9e0ef8b5f09f2af2ef1013",
+        "err": ""
+      }
+    },
+    {
+      "repo": "/home/delorenj/.config/zshyzsh",
+      "source": "2e31426c73a0e54c6f8af7d0bd0e235e81771a38",
+      "remote": {
+        "exit": 0,
+        "out": "5b14f145211601984e0d64278c5083d9d6bf40d4\trefs/heads/main",
+        "err": ""
+      },
+      "ancestor": {
+        "exit": 0,
+        "out": "",
+        "err": ""
+      },
+      "head": {
+        "exit": 0,
+        "out": "5b14f145211601984e0d64278c5083d9d6bf40d4",
+        "err": ""
+      }
+    },
+    {
+      "repo": "/home/delorenj/code/james-brennan",
+      "source": "e4bfb2d21ace40506cd65188e798cea93a5c84c2",
+      "remote": {
+        "exit": 0,
+        "out": "f2773e13042c7bf69feab79c6879bb7e94c83259\trefs/heads/main",
+        "err": ""
+      },
+      "ancestor": {
+        "exit": 0,
+        "out": "",
+        "err": ""
+      },
+      "head": {
+        "exit": 0,
+        "out": "8406417f2626afbb334a254798ca31ab9bd680b4",
+        "err": ""
+      }
+    },
+    {
+      "repo": "/home/delorenj/code/james-brennan",
+      "source": "f5f90be169adedee0db9cb1cf9991d66a03b70a9",
+      "remote": {
+        "exit": 0,
+        "out": "f2773e13042c7bf69feab79c6879bb7e94c83259\trefs/heads/main",
+        "err": ""
+      },
+      "ancestor": {
+        "exit": 0,
+        "out": "",
+        "err": ""
+      },
+      "head": {
+        "exit": 0,
+        "out": "8406417f2626afbb334a254798ca31ab9bd680b4",
+        "err": ""
+      }
+    },
+    {
+      "repo": "/home/delorenj/code/33GOD/monitoring",
+      "source": "b9bc0dfd0c153af5abad6aa096cabd8096767703",
+      "remote": {
+        "exit": 0,
+        "out": "e398f4f00dd1bc52aac3e927327e6fd5a824f20c\trefs/heads/main",
+        "err": ""
+      },
+      "ancestor": {
+        "exit": 0,
+        "out": "",
+        "err": ""
+      },
+      "head": {
+        "exit": 0,
+        "out": "e398f4f00dd1bc52aac3e927327e6fd5a824f20c",
+        "err": ""
+      }
+    },
+    {
+      "repo": "/home/delorenj/code/skillex/all-skills",
+      "source": "9bc8d6c08c5ecfdc5bd3bf84e5e9dad35eba69f0",
+      "remote": {
+        "exit": 0,
+        "out": "09c32fc3f6125ace49e9ac6709e09a328cd65272\trefs/heads/main",
+        "err": ""
+      },
+      "ancestor": {
+        "exit": 0,
+        "out": "",
+        "err": ""
+      },
+      "head": {
+        "exit": 0,
+        "out": "09c32fc3f6125ace49e9ac6709e09a328cd65272",
+        "err": ""
+      }
+    },
+    {
+      "repo": "/home/delorenj/code/skillex",
+      "source": "fbdd702924b7447867a9c2aa31d3190346363091",
+      "remote": {
+        "exit": 0,
+        "out": "1eba56f85b16bab9e5a0a115029ed7c2105f7f0c\trefs/heads/main",
+        "err": ""
+      },
+      "ancestor": {
+        "exit": 0,
+        "out": "",
+        "err": ""
+      },
+      "head": {
+        "exit": 0,
+        "out": "1eba56f85b16bab9e5a0a115029ed7c2105f7f0c",
+        "err": ""
+      }
+    }
+  ],
+  "doctor": {
+    "exit": 2,
+    "report": {
+      "status": "unknown",
+      "checks": {
+        "repo": {
+          "status": "pass",
+          "violations": [],
+          "unknown": [],
+          "approved": [
+            {
+              "id": "repo:deploy/watchdog/candybar-watchdog.timer",
+              "owner": "Candybar",
+              "reason": "AD-22: independent watchdog for the Candybar clock; cannot watch its own clock."
+            }
+          ]
+        },
+        "machine": {
+          "status": "unknown",
+          "violations": [
+            {
+              "id": "systemd:system:update-notifier-download.timer",
+              "message": "not a Candybar; register the recurring job in Candybar and retire its native clock"
+            },
+            {
+              "id": "systemd:system:update-notifier-motd.timer",
+              "message": "not a Candybar; register the recurring job in Candybar and retire its native clock"
+            }
+          ],
+          "unknown": [
+            "hermes:earshot-pm:b0a35860840f: external execution has no enabled Candybar owner"
+          ],
+          "approved": [
+            {
+              "id": "systemd:user:asm-sweep.timer",
+              "owner": "Candybar / infra owners",
+              "reason": "Canonical exclusion (c): sub-minute 15s agent liveness guard."
+            },
+            {
+              "id": "systemd:user:candybar-watchdog.timer",
+              "owner": "Candybar / infra owners",
+              "reason": "AD-22 independent Candybar clock watchdog."
+            },
+            {
+              "id": "systemd:user:hermes-gateway-watchdog.timer",
+              "owner": "Candybar / infra owners",
+              "reason": "Canonical exclusion (b): recovers Hermes gateway execution dependency."
+            },
+            {
+              "id": "systemd:user:infra-doctor-deadman.timer",
+              "owner": "Candybar / infra owners",
+              "reason": "Canonical exclusion (b): independent infra-doctor deadman."
+            },
+            {
+              "id": "systemd:user:infra-doctor.timer",
+              "owner": "Candybar / infra owners",
+              "reason": "Canonical cron-inventory exclusion (b): probes infrastructure Candybar depends on."
+            },
+            {
+              "id": "systemd:user:launchpadlib-cache-clean.timer",
+              "owner": "OS/vendor",
+              "reason": "Canonical cron-inventory exclusion (a): vendor/user maintenance timer; exact identity only."
+            },
+            {
+              "id": "systemd:user:op-token-guard.timer",
+              "owner": "Candybar / infra owners",
+              "reason": "Canonical exclusion (b): repairs executor credential plumbing."
+            },
+            {
+              "id": "systemd:user:snap.firmware-updater.firmware-notifier.timer",
+              "owner": "OS/vendor",
+              "reason": "Canonical cron-inventory exclusion (a): vendor/user maintenance timer; exact identity only."
+            },
+            {
+              "id": "systemd:user:systemd-tmpfiles-clean.timer",
+              "owner": "OS/vendor",
+              "reason": "Canonical cron-inventory exclusion (a): vendor/user maintenance timer; exact identity only."
+            },
+            {
+              "id": "systemd:user:ubuntu-insights-collect.timer",
+              "owner": "OS/vendor",
+              "reason": "Canonical cron-inventory exclusion (a): vendor/user maintenance timer; exact identity only."
+            },
+            {
+              "id": "systemd:user:ubuntu-insights-upload.timer",
+              "owner": "OS/vendor",
+              "reason": "Canonical cron-inventory exclusion (a): vendor/user maintenance timer; exact identity only."
+            },
+            {
+              "id": "systemd:system:anacron.timer",
+              "owner": "OS/vendor admin",
+              "reason": "Exact vendor maintenance timer; not an application scheduling exemption."
+            },
+            {
+              "id": "systemd:system:apport-autoreport.timer",
+              "owner": "OS/vendor admin",
+              "reason": "Exact vendor maintenance timer; not an application scheduling exemption."
+            },
+            {
+              "id": "systemd:system:apt-daily-upgrade.timer",
+              "owner": "OS/vendor admin",
+              "reason": "Exact vendor maintenance timer; not an application scheduling exemption."
+            },
+            {
+              "id": "systemd:system:apt-daily.timer",
+              "owner": "OS/vendor admin",
+              "reason": "Exact vendor maintenance timer; not an application scheduling exemption."
+            },
+            {
+              "id": "systemd:system:dpkg-db-backup.timer",
+              "owner": "OS/vendor admin",
+              "reason": "Exact vendor maintenance timer; not an application scheduling exemption."
+            },
+            {
+              "id": "systemd:system:e2scrub_all.timer",
+              "owner": "OS/vendor admin",
+              "reason": "Exact vendor maintenance timer; not an application scheduling exemption."
+            },
+            {
+              "id": "systemd:system:fstrim.timer",
+              "owner": "OS/vendor admin",
+              "reason": "Exact vendor maintenance timer; not an application scheduling exemption."
+            },
+            {
+              "id": "systemd:system:fwupd-refresh.timer",
+              "owner": "OS/vendor admin",
+              "reason": "Exact vendor maintenance timer; not an application scheduling exemption."
+            },
+            {
+              "id": "systemd:system:locate.timer",
+              "owner": "OS/vendor admin",
+              "reason": "Exact vendor maintenance timer; not an application scheduling exemption."
+            },
+            {
+              "id": "systemd:system:logrotate.timer",
+              "owner": "OS/vendor admin",
+              "reason": "Exact vendor maintenance timer; not an application scheduling exemption."
+            },
+            {
+              "id": "systemd:system:man-db.timer",
+              "owner": "OS/vendor admin",
+              "reason": "Exact vendor maintenance timer; not an application scheduling exemption."
+            },
+            {
+              "id": "systemd:system:motd-news.timer",
+              "owner": "OS/vendor admin",
+              "reason": "Exact vendor maintenance timer; not an application scheduling exemption."
+            },
+            {
+              "id": "systemd:system:phpsessionclean.timer",
+              "owner": "OS/vendor admin",
+              "reason": "Exact vendor maintenance timer; not an application scheduling exemption."
+            },
+            {
+              "id": "systemd:system:snapd.snap-repair.timer",
+              "owner": "OS/vendor admin",
+              "reason": "Exact vendor maintenance timer; not an application scheduling exemption."
+            },
+            {
+              "id": "systemd:system:sysstat-collect.timer",
+              "owner": "OS/vendor admin",
+              "reason": "Exact vendor maintenance timer; not an application scheduling exemption."
+            },
+            {
+              "id": "systemd:system:sysstat-rotate.timer",
+              "owner": "OS/vendor admin",
+              "reason": "Exact vendor maintenance timer; not an application scheduling exemption."
+            },
+            {
+              "id": "systemd:system:sysstat-summary.timer",
+              "owner": "OS/vendor admin",
+              "reason": "Exact vendor maintenance timer; not an application scheduling exemption."
+            },
+            {
+              "id": "systemd:system:systemd-tmpfiles-clean.timer",
+              "owner": "OS/vendor admin",
+              "reason": "Exact vendor maintenance timer; not an application scheduling exemption."
+            },
+            {
+              "id": "systemd:system:ua-timer.timer",
+              "owner": "OS/vendor admin",
+              "reason": "Exact vendor maintenance timer; not an application scheduling exemption."
+            },
+            {
+              "id": "crontab:user:c6d5f330b0d75efe390e",
+              "owner": "infra",
+              "reason": "Canonical exclusion (b): independent Traefik/Candybar upstream recovery."
+            },
+            {
+              "id": "crontab:/etc/crontab:30d41514f2972ba13119",
+              "owner": "OS/vendor admin",
+              "reason": "Canonical cron-inventory exclusion (a): exact packaged crontab entry; changed commands require review."
+            },
+            {
+              "id": "crontab:/etc/crontab:4ec74d31d035346b3637",
+              "owner": "OS/vendor admin",
+              "reason": "Canonical cron-inventory exclusion (a): exact packaged crontab entry; changed commands require review."
+            },
+            {
+              "id": "crontab:/etc/crontab:cd6e98e3e79362cfa232",
+              "owner": "OS/vendor admin",
+              "reason": "Canonical cron-inventory exclusion (a): exact packaged crontab entry; changed commands require review."
+            },
+            {
+              "id": "crontab:/etc/crontab:00986f40c8a72c011456",
+              "owner": "OS/vendor admin",
+              "reason": "Canonical cron-inventory exclusion (a): exact packaged crontab entry; changed commands require review."
+            },
+            {
+              "id": "crontab:/etc/cron.d/anacron:002cc02f9afab90f77c5",
+              "owner": "OS/vendor admin",
+              "reason": "Canonical cron-inventory exclusion (a): exact packaged crontab entry; changed commands require review."
+            },
+            {
+              "id": "crontab:/etc/cron.d/e2scrub_all:31cb3dc787081f5a5261",
+              "owner": "OS/vendor admin",
+              "reason": "Canonical cron-inventory exclusion (a): exact packaged crontab entry; changed commands require review."
+            },
+            {
+              "id": "crontab:/etc/cron.d/e2scrub_all:c7958183746b4c8f8a14",
+              "owner": "OS/vendor admin",
+              "reason": "Canonical cron-inventory exclusion (a): exact packaged crontab entry; changed commands require review."
+            },
+            {
+              "id": "crontab:/etc/cron.d/php:14dbe97bfd44d77560a1",
+              "owner": "OS/vendor admin",
+              "reason": "Canonical cron-inventory exclusion (a): exact packaged crontab entry; changed commands require review."
+            },
+            {
+              "id": "crontab:/etc/cron.d/sysstat:fa1df2e7f5c95b97638c",
+              "owner": "OS/vendor admin",
+              "reason": "Canonical cron-inventory exclusion (a): exact packaged crontab entry; changed commands require review."
+            },
+            {
+              "id": "crontab:/etc/cron.d/sysstat:9bc29b7d8f08fda9dda4",
+              "owner": "OS/vendor admin",
+              "reason": "Canonical cron-inventory exclusion (a): exact packaged crontab entry; changed commands require review."
+            }
+          ],
+          "counts": {
+            "registry": 229,
+            "systemd-user": 27,
+            "systemd-system": 26,
+            "crontab": 11,
+            "hermes": 21
+          },
+          "not_audited": [
+            "remote hosts",
+            "other users' private crontabs",
+            "n8n"
+          ]
+        }
+      }
+    }
+  }
+}
