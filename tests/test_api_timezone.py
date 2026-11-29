@@ -51,7 +51,7 @@ def test_register_defaults_to_utc(rig: Rig) -> None:  # noqa: F811
 
 
 def test_register_an_unknown_timezone_is_422_nothing_written(rig: Rig) -> None:  # noqa: F811
-    for bad in ("Mars/Olympus", "", "localtime", "America/New York"):
+    for bad in ("Mars/Olympus", "", "localtime", "Factory", "America/New York"):
         resp = rig.client().post("/candybars", json={**CREATE_BODY, "timezone": bad})
         assert resp.status_code == 422 and resp.headers["content-type"] == PROBLEM, bad
         assert "timezone" in resp.json()["detail"]
@@ -79,6 +79,16 @@ def test_patch_an_unknown_timezone_is_422_and_unchanged(rig: Rig) -> None:  # no
     resp = rig.client().patch(f"/candybars/{row.id}", json={"timezone": "Nope/Nada"})
     assert resp.status_code == 422 and resp.headers["content-type"] == PROBLEM
     assert rig.rows[row.id].timezone == "UTC" and rig.sink.published == []
+
+
+def test_patch_without_a_timezone_keeps_the_stored_zone(rig: Rig) -> None:  # noqa: F811
+    # Usual PATCH semantics: an omitted field is not a reset to the default.
+    row = rig.add("ifvault", schedule="40 1 * * *", timezone=NEW_YORK)
+    resp = rig.client().patch(f"/candybars/{row.id}", json={"description": "renamed"})
+    assert resp.status_code == 200 and resp.json()["timezone"] == NEW_YORK
+    assert rig.rows[row.id].timezone == NEW_YORK
+    (event,) = rig.sink.published
+    assert "timezone" not in event.data.changes
 
 
 # ---------------------------------------------------------------------------

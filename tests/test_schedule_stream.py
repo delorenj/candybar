@@ -649,6 +649,40 @@ def test_created_before_commit_builds_the_definition_from_the_fact(world: World)
 # Window scoping.
 
 
+FALL_WINDOW = (
+    datetime(2026, 11, 1, 4, tzinfo=UTC),
+    datetime(2026, 11, 1, 9, tzinfo=UTC),
+)
+
+
+def test_timezone_edit_before_commit_computes_window_rows_in_the_fact_zone(world: World) -> None:
+    # Event-first: the updated fact changes the zone before the registry row
+    # commits, so the hub must compute the window rows from the fact's zone
+    # (05:40Z fall-back fire), not the stale row's UTC (01:40Z, outside the
+    # window — a stale read would emit an empty replacement).
+    d = world.add("ifvault", "40 1 * * *", created_at=datetime(2026, 10, 1, tzinfo=UTC))
+
+    async def scenario() -> None:
+        hub = world.hub()
+        client = Client(hub, window=FALL_WINDOW)
+        await client.read()
+        await hub.handle(updated(d, timezone="America/New_York"))
+        frames = dispatched(await client.read())
+        [definition] = [f for f in frames if f["event"] == EVENT_DEFINITION_CHANGED]
+        rows = definition["data"]["rows"]
+        assert definition["data"]["definition"]["timezone"] == "America/New_York"
+        assert [r["fireTime"] for r in rows] == [
+            datetime(2026, 11, 1, 5, 40, tzinfo=UTC).isoformat()
+        ]
+        # Once the row commits, the windowed view equals the refetch.
+        d.timezone = "America/New_York"
+        refetch = await arefetch(world, *FALL_WINDOW)
+        assert [r for r in refetch if r["name"] == "ifvault"] == rows
+        await client.close()
+
+    asyncio.run(scenario())
+
+
 def test_row_events_outside_the_window_only_move_the_cursor(world: World) -> None:
     alpha = world.add("alpha", "*/5 * * * *")
 
