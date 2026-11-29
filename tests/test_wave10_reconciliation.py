@@ -1,7 +1,8 @@
-"""Wave 10 canonical-record safety checks; no live clocks or API writes.
+"""Wave 10 canonical-record and native-probe regressions; no live writes.
 
-These are source-contract regressions, not proof that a live scheduler or workload
-is healthy. The dated CAND-48 evidence carries the live readbacks separately.
+These tests exercise ledger loading and the production systemd native probe with
+injected shell replies. They do not certify live API state, workload effects,
+rollback executability, or historical failure parity; see dated evidence.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from candybar.migration.ledger import load_ledger
+from candybar.migration.native import ShellResult, probe
 
 LEDGER = Path(__file__).resolve().parents[1] / "deploy/migration/ledger.yaml"
 IDS = {
@@ -26,23 +28,6 @@ IDS = {
 
 def wave10():
     return {job.id: job for job in load_ledger(LEDGER).jobs if job.id in IDS}
-
-
-def check_live_readback(entry, row: dict, timer: dict) -> None:
-    """Fail closed on a dual clock, a missing timer probe or registration drift."""
-    assert row["id"] == entry.candybar_id
-    assert row["name"] == entry.candybar["name"]
-    assert row["schedule"] == entry.candybar["schedule"]
-    assert row["timezone"] == entry.candybar["timezone"]
-    assert row["runner"] == entry.candybar["runner"]
-    assert timer["unit"] == entry.native.unit
-    assert timer["active"] is False
-    if entry.status == "decommissioned":
-        assert row["archived"] is True and row["enabled"] is False
-    else:
-        # A paused post-cutover row is not a completed verification even when
-        # the historical ledger has status=verified or cutover.
-        assert row["archived"] is False and row["enabled"] is True
 
 
 def test_all_five_keep_exact_identity_provenance_and_rollback() -> None:
@@ -68,55 +53,65 @@ def test_all_five_keep_exact_identity_provenance_and_rollback() -> None:
         assert "git -C /home/delorenj/code/tolt/lost-things-forge show 0753cc4c" in commands
         assert "rollback-units" in commands
         assert "enable --now" in commands
-    assert jobs["systemd:honda-hunt-daily-check.timer"].status == "decommissioned"
-    assert jobs["systemd:delodocs-wiki-self-tuning-weekly.timer"].status == "cutover"
-    assert jobs["systemd:delodocs-wiki-self-tuning-weekly.timer"].verification.invocation_id is None
+    honda = jobs["systemd:honda-hunt-daily-check.timer"]
+    assert honda.status == "decommissioned"
+    assert any(event.action == "decommission" and event.outcome == "ok" for event in honda.history)
+
+    # Wiki is observed cutover without verification on 2026-11-29 (dated
+    # evidence), but an owner-authorized permanent retirement must remain legal.
+    wiki = jobs["systemd:delodocs-wiki-self-tuning-weekly.timer"]
+    assert wiki.status in {"cutover", "decommissioned", "verified"}
+    if wiki.status == "decommissioned":
+        assert any(event.action == "decommission" and event.outcome == "ok" and event.detail.strip()
+                   for event in wiki.history)
+    if wiki.status == "verified":
+        assert wiki.verification.invocation_id
+        # A future success may verify. A failure must carry a pre-cutover
+        # baseline record; a generic native_failing flag is insufficient.
+        assert wiki.verification.result == "success" or any(
+            event.action == "baseline" and event.outcome == "fail"
+            and event.detail.strip() and wiki.cutover_at is not None
+            and event.at <= wiki.cutover_at for event in wiki.history
+        ) or any(note.casefold().startswith("baseline:") and note.partition(":")[2].strip()
+                 for note in wiki.deviations)
 
 
-def test_readback_rejects_paused_cutover_and_duplicate_native() -> None:
-    entry = wave10()["systemd:delodocs-wiki-self-tuning-weekly.timer"]
-    row = {
-        "id": entry.candybar_id,
-        "name": entry.candybar["name"],
-        "schedule": entry.candybar["schedule"],
-        "timezone": entry.candybar["timezone"],
-        "runner": entry.candybar["runner"],
-        "enabled": True,
-        "archived": False,
-    }
-    timer = {"unit": entry.native.unit, "active": False}
-    check_live_readback(entry, row, timer)
-    with pytest.raises(AssertionError):
-        check_live_readback(entry, {**row, "enabled": False, "archived": True}, timer)
-    with pytest.raises(AssertionError):
-        check_live_readback(entry, row, {**timer, "active": True})
-    with pytest.raises(KeyError):
-        check_live_readback(entry, row, {"unit": entry.native.unit})
-    with pytest.raises(AssertionError):
-        check_live_readback(entry, {**row, "runner": {"kind": "exec"}}, timer)
+@pytest.mark.parametrize(
+    ("enabled", "active", "enabled_rc", "active_rc", "expected"),
+    [
+        ("disabled", "inactive", 1, 3, "retired"),
+        ("not-found", "unknown", 4, 4, "retired"),
+        ("enabled", "inactive", 0, 3, "unknown"),
+        ("disabled", "active", 1, 0, "active"),
+        ("", "", 1, 1, "unknown"),
+    ],
+)
+def test_production_native_probe_never_calls_enabled_inactive_timer_retired(
+    enabled: str, active: str, enabled_rc: int, active_rc: int, expected: str
+) -> None:
+    native = wave10()["systemd:delodocs-wiki-self-tuning-weekly.timer"].native
+
+    def shell(command: str) -> ShellResult:
+        if command.startswith("systemctl --user is-enabled"):
+            return ShellResult(enabled_rc, enabled)
+        if command.startswith("systemctl --user is-active"):
+            return ShellResult(active_rc, active)
+        if command.startswith("systemctl --user list-timers"):
+            return ShellResult(0, "[]")
+        raise AssertionError(f"unexpected native probe command: {command}")
+
+    state = probe(native, shell=shell)
+    actual = "active" if state.active else "retired" if state.retired else "unknown"
+    assert actual == expected
 
 
-def failure_parity(scheduled: dict, native_baseline: dict | None) -> bool:
-    """A failure flag alone never supplies a native error-signature join."""
-    if native_baseline is None or scheduled.get("trigger") != "scheduled":
-        return False
-    return (
-        scheduled.get("result") == native_baseline.get("result") == "fail"
-        and bool(native_baseline.get("error_signature"))
-        and native_baseline["error_signature"] in (scheduled.get("stderrTail") or "")
-    )
-
-
-def test_historical_native_failing_does_not_prove_failure_parity() -> None:
+def test_native_failing_flag_is_not_same_cause_evidence() -> None:
     for entry in wave10().values():
         assert entry.native_failing is True
         if entry.status == "verified":
             assert entry.verification.invocation_id is not None
-            assert entry.verification.result == "fail"
             assert any(event.action == "verify" for event in entry.history)
-    scheduled = {"trigger": "scheduled", "result": "fail", "stderrTail": "missing wiki_curator.py"}
-    assert not failure_parity(scheduled, None)
-    assert not failure_parity(scheduled, {"result": "fail", "error_signature": "Hermes timeout"})
-    assert failure_parity(scheduled, {"result": "fail", "error_signature": "missing wiki_curator.py"})
-    assert not failure_parity({**scheduled, "trigger": "manual"},
-                              {"result": "fail", "error_signature": "missing wiki_curator.py"})
+    # The historical verify result of the first three is fail; do not
+    # relabel those failures as same-cause parity without native baseline joins.
+    for key in ("systemd:tolt-forge-daily", "systemd:tolt-items-daily", "systemd:pr-crusher"):
+        assert wave10()[key].verification.result == "fail"
