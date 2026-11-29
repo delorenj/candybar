@@ -76,7 +76,16 @@ stdlib only, python3. The script lives in <repo>/agents/hermes/<role>/.scripts/ 
 walking up to `.project.json` (or `.git`); LAUNCH_REPO or --repo override. px runs with cwd = repo.
 Env: LAUNCH_PASS_DATE (YYYY-MM-DD, tests), LAUNCH_PASS_NOW (ISO datetime, tests), LAUNCH_PASS_MAX (write
 cap, default 12, 20 in polish), POLISH_SLOT_MINUTES (qa-slot width in minutes, default 15),
-LAUNCH_LEASE_WAIT (seconds to wait for a held lease, default 45).
+LAUNCH_LEASE_WAIT (seconds to wait for a held lease, default 45),
+LAUNCH_BOARD_CACHE (1 default; 0 disables the incremental board cache).
+
+The board read is INCREMENTAL: every pass runs the px listing (a few paged GETs per scope), but a
+ticket is re-read through `px task get` (~8 Plane GETs each) only when its updated_at changed since
+the cached read (state moves, label changes and comments all bump it). Without it each
+--monitor/--brief/--apply cost one full `px task get` per open ticket: ~2k Plane requests per pass on
+a big board (~430k/day fleet-wide, 2026-11-29). The cache is runtime/launch-board-cache.json; a
+listing row without updated_at (an older px) makes every open ref read as changed, the old full-read
+behaviour.
 """
 from __future__ import annotations
 
@@ -108,6 +117,7 @@ ROADMAP = RT / "launch-roadmap.md"
 DEFAULT_PLAN = RT / "launch-pass.json"
 RECEIPTS = RT / "launch-receipts"
 METRICS = RT / "polish-metrics.json"  # the polish metrics ledger: the single source for the status line
+BOARD_CACHE = RT / "launch-board-cache.json"  # the incremental board read cache (see board())
 OPEN = {"backlog", "unstarted", "started"}
 ALLOWED_OPS = ("comment", "create", "move", "close", "cancel", "rank", "link")
 LANES = ("Backlog", "Todo")
@@ -432,9 +442,10 @@ def fetch_ticket(repo: Path, ref: str) -> dict:
         "pri": pri,
         "labels": labels,
         "bug": kind_bug,
-        # Every Plane write is the operator's account, so origin is a heuristic: a ticket made with an
-        # idempotency key (external_id) was filed by an agent; anything else is treated as the owner's.
-        "origin": "agent" if (t.get("external_id") or t.get("external_source")) else "owner",
+        # Agent sessions without their own Plane user write as the operator's account, so origin is read
+        # from provenance: an idempotency key (external_id), or the agent-filed label px adds to every
+        # ticket an agent session files on the owner's key (pilot src/agent-session.js); else the owner's.
+        "origin": "agent" if (t.get("external_id") or t.get("external_source") or "agent-filed" in labels) else "owner",
         "working": "agent:working" in labels,
         "review": "lifecycle:review" in labels,
         # lifecycle:human: the owner took the ticket by hand. A hold like the rest, but the launch pass also
@@ -465,11 +476,15 @@ def board_dirs(repo: Path, decl: dict | None) -> list[Path]:
     return [repo, *scope_dirs(repo, decl or {}).values()]
 
 
-def ref_dirs(repo: Path, decl: dict | None) -> tuple[str, dict[str, Path], dict[str, str]]:
-    """(board identifier, ref -> the directory whose scope owns it, ref -> state group) across every driven scope."""
+def ref_dirs(repo: Path, decl: dict | None) -> tuple[str, dict[str, Path], dict[str, str], dict[str, str]]:
+    """(board identifier, ref -> the directory whose scope owns it, ref -> state group,
+    ref -> the issue's updated_at) across every driven scope. updated_at is the diff key
+    for the incremental board cache (board()); an older px whose list rows lack it makes
+    every open ref read as changed, which is the old full-read behaviour."""
     ident = ""
     where: dict[str, Path] = {}
     groups: dict[str, str] = {}
+    upd: dict[str, str] = {}
     for d in board_dirs(repo, decl):
         listing = px_json(d, "task", "list")
         ident = ident or str(listing.get("board") or "")
@@ -477,7 +492,75 @@ def ref_dirs(repo: Path, decl: dict | None) -> tuple[str, dict[str, Path], dict[
             ref = f"{listing.get('board') or ident}-{i['sequence_id']}"
             where.setdefault(ref, d)
             groups.setdefault(ref, i.get("state_group") or "")
-    return ident, where, groups
+            upd.setdefault(ref, str(i.get("updated_at") or ""))
+    return ident, where, groups, upd
+
+
+def load_board_cache() -> dict:
+    """The incremental board read cache: ref -> {updated_at, row}. A missing or
+    broken file is a cold cache, never an error. Rows are JSON with `activity`
+    as ISO text; it is rehydrated to a datetime on load."""
+    try:
+        data = json.loads(BOARD_CACHE.read_text())
+        if not isinstance(data, dict) or data.get("schema") != 1 or not isinstance(data.get("tickets"), dict):
+            raise ValueError("bad shape")
+        tickets = {ref: t for ref, t in data["tickets"].items() if isinstance(t, dict) and isinstance(t.get("row"), dict)}
+    except Exception:
+        tickets = {}
+    for t in tickets.values():
+        row = t["row"]
+        if isinstance(row.get("activity"), str):
+            try:
+                row["activity"] = parse_ts(row["activity"])
+            except ValueError:
+                row["activity"] = now()
+    return {"schema": 1, "tickets": tickets}
+
+
+def save_board_cache(cache: dict) -> None:
+    """Atomic, best-effort: a failed cache write costs one extra read next pass, never the pass."""
+    try:
+        BOARD_CACHE.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "schema": 1,
+            "tickets": {
+                ref: {"updated_at": str(t.get("updated_at") or ""), "row": {**t["row"], "activity": iso(t["row"]["activity"])}}
+                for ref, t in cache["tickets"].items()
+            },
+        }
+        tmp = BOARD_CACHE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload) + "\n")
+        tmp.replace(BOARD_CACHE)
+    except OSError:
+        pass
+
+
+def board(repo: Path, decl: dict | None) -> tuple[str, dict[str, str], list[dict]]:
+    """(board identifier, ref -> state group, the rows of every open ref).
+
+    Incremental: the listing itself (a few paged GETs per scope) runs every
+    pass, but a ticket is re-read through `px task get` (~8 Plane GETs each)
+    only when its updated_at changed since the cached read - a state move, a
+    label change or a new comment all bump it (verified on Plane CE). Without
+    this every --monitor/--brief/--apply cost one full `px task get` per open
+    ticket: ~2k Plane requests per pass on a big board, ~430k/day across the
+    fleet (2026-11-29). LAUNCH_BOARD_CACHE=0 disables (a cold, full read)."""
+    ident, _, groups, upd = ref_dirs(repo, decl)
+    refs = [r for r, g in groups.items() if g in OPEN]
+    caching = os.environ.get("LAUNCH_BOARD_CACHE", "1") != "0"
+    tickets = load_board_cache()["tickets"] if caching else {}
+    changed = [r for r in refs if not upd.get(r) or tickets.get(r, {}).get("updated_at") != upd[r]]
+    if changed:
+        with ThreadPoolExecutor(8) as pool:
+            fresh = pool.map(lambda r: fetch_ticket(repo, r), changed)
+        for row in fresh:
+            tickets[row["ref"]] = {"updated_at": upd.get(row["ref"]) or "", "row": row}
+    for ref in list(tickets):  # a ref gone from the listing leaves the cache
+        if ref not in groups:
+            del tickets[ref]
+    if caching:
+        save_board_cache({"schema": 1, "tickets": tickets})
+    return ident, groups, sorted((t["row"] for t in tickets.values() if t["row"]["ref"] in set(refs)), key=lambda r: r["seq"])
 
 
 HUMAN_LABEL = "lifecycle:human"
@@ -629,10 +712,7 @@ def snapshot(repo: Path) -> tuple[dict, list[str], list[dict] | None, str]:
     if not decl["active"]:
         return decl, [f"launch-mode: {decl['mode']}"], None, ""
     try:
-        ident, _, groups = ref_dirs(repo, decl)
-        refs = [r for r, g in groups.items() if g in OPEN]
-        with ThreadPoolExecutor(8) as pool:
-            rows = sorted(pool.map(lambda r: fetch_ticket(repo, r), refs), key=lambda r: r["seq"])
+        ident, groups, rows = board(repo, decl)
     except Exception:
         return decl, snapshot_lines(decl, None) + repo_monitor_lines(repo), None, ""
     if decl["mode"] == "polish":
@@ -733,9 +813,10 @@ def brief(repo: Path) -> int:
                 print(f"{r['ref']}|{r['lane']}|{r['name'][:100]}")
             if not open_polish:
                 print("none yet")
-        print("\n# Untagged comments newer than your last (clipped). Plane shows every write as the owner's account, "
-              "so an untagged comment may be a Krebs triage or worker turn: a hint to read, never owner approval "
-              "unless it says so in the owner's own words")
+        print("\n# Untagged comments newer than your last (clipped). A comment that starts with a [tag] ([pm], "
+              "[px-agent:<client>], Krebs) is agent output and is not listed. Plane names the owner's account on "
+              "agent writes, so an untagged comment may still be an older agent turn: a hint to read, never owner "
+              "approval, elevation or no-go unless it says so in the owner's own words")
         waiting = sorted(((r, c) for r in rows for c in r["waiting"]), key=lambda rc: rc[1]["created_at"], reverse=True)
         for r, c in waiting[:WAITING_SHOWN]:
             print(f"- {r['ref']} {c['created_at'][:16]}: {comment_text(c)[:400]}")
