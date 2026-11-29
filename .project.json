@@ -10,10 +10,16 @@
     "board_id": "1487cbf0-6cfb-4a51-ae35-fa451fe42bf7",
     "identifier_source": "provider",
     "state": "linked",
-    "identifier_fetched_at": "2026-10-26T01:05:55.866Z",
-    "board_confirmed_at": "2026-10-26T01:05:55.866Z"
+    "identifier_fetched_at": "2026-11-29T02:20:43.092Z",
+    "board_confirmed_at": "2026-11-29T02:20:43.092Z"
   },
-  "agents": {},
+  "agents": {
+    "candybar-pm": {
+      "role": "pm",
+      "role_dir": "agents/hermes/pm",
+      "provisioning_state": "provisioned"
+    }
+  },
   "status": "active",
   "source_artifacts": [],
   "template": {
