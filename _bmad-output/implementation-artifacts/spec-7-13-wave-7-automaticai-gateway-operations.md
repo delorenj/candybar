@@ -91,6 +91,8 @@ context: []
 
 ## Spec Change Log
 
+- 2026-11-29 (CAND-45 reconciliation, evidence-only; frozen sections untouched): full AC-by-AC reconciliation in `_bmad-output/implementation-artifacts/cand-45-wave7-reconciliation-evidence.md`. Key updates vs the historical notes above: the five "pending first scheduled fire" jobs have all since fired on schedule and are ledger-verified (staff-sso 2026-10-26 18:07Z, db-pull/openrouter-sync/token-watch 2026-10-27, free-scout 2026-10-27 parity-verified with later successes); allowances is decommissioned-as-handoff and now owned by client-portal's `.candybars/newapi-allowances.candybar.toml` (same id, running green); claude-token is archived with 823/823 failure parity, never revived. Recorded discrepancy: aai-free-scout is currently `paused` with no recorded owner/reason — left paused pending owner confirmation. Native timers all absent; vm-health rollback source (`f337c6f7`) re-validated; installer anti-resurrection re-proven in an isolated fake-systemctl sandbox (zero retired `.timer` links, stale/dangling links removed, daemon-reload only). Checks: 124 passed/7 skipped on migration+systemd-runner tests, ruff clean on changed paths, doctor exit 2 with findings kept visible.
+
 ## Review Triage Log
 
 ## Design Notes
