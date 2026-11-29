@@ -76,13 +76,16 @@ context: []
 
 The original notes below describe the October delivery, not today's remaining
 work. See [the eight-AC reconciliation and exact receipts](cand-39-wave1-acceptance-evidence.md)
-for current API/native observations, weekly `cache-prune` verification, corrected
-srvls output candidates, and outstanding review/integration gates. All ten entries
-now have scheduled verification receipts; the original time-gated paragraph below
-is historical. The srvls-metrics receipt `df5c10a9` actually starts at **17:30Z**
-(API readback), not the 17:40Z stated in the original note. Rollback's native-fire
-observation remains retained evidence; October journal data is unavailable and
-no new drill was performed. No acceptance or landing is implied by this update.
+for current API/native observations and retained scheduled receipts. The report's
+[reviewed delivery section](cand-39-wave1-acceptance-evidence.md#reviewed-delivery-and-installed-proof--2026-11-29-0918-utc)
+records all three owning-repo integrations, installed four-mode/API parity and
+the first post-integration scheduled metrics effect. Source spec/quality review
+accepted the exact candidates; board acceptance remains with candybar-pm.
+All ten entries now have scheduled verification receipts; the original time-gated
+paragraph below is historical. The srvls-metrics receipt `df5c10a9` actually starts
+at **17:30Z** (API readback), not the 17:40Z stated in the original note. Rollback's
+native-fire observation remains retained evidence; October journal data is
+unavailable and no new drill was performed.
 
 ### Original delivery record
 
