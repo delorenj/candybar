@@ -845,7 +845,7 @@ def compute_gaps(data: dict, catalog: dict, board: Board, decl: dict, broken: di
             referenced |= refs_in_item(it, prefixes | board.prefixes)
         carries = {ref: mp for mp, ref in delegated_publish(decl).items()}
         for t in board.open_tickets():
-            if t["ref"] in crit and t["waiting"] and t["ref"] not in referenced:
+            if (t["ref"] in crit or t["ref"] in carries) and t["waiting"] and t["ref"] not in referenced:
                 labels = ', '.join(l for l in t['labels'] if l in WAIT_LABELS)
                 if t["ref"] in carries:  # the owner delegated this ticket's press, yet it says it waits on him: one of the two is stale
                     text = (f"{t['ref']} carries the delegated publish press for {carries[t['ref']]} but is labelled waiting on you ({labels}): "
@@ -869,7 +869,8 @@ def compute_gaps(data: dict, catalog: dict, board: Board, decl: dict, broken: di
                 gaps.append({"kind": "publish", "id": mp, "text": f"{name}: the declaration delegates the final publish press to {delegated[mp]}, but {why}: "
                                                                   f"fix the ticket or the declaration, or add a `publish` item."})
             continue
-        gaps.append({"kind": "publish", "id": mp, "text": f"{name} has no `publish` item: add the final submit or publish step."})
+        bad = " (the declaration's `publish_delegated` is not a map of marketplace to ticket, so it was ignored)" if decl.get("publish_delegated_malformed") else ""
+        gaps.append({"kind": "publish", "id": mp, "text": f"{name} has no `publish` item{bad}: add the final submit or publish step."})
     for iid, probs in broken.items():
         for p in probs:
             gaps.append({"kind": "item", "id": iid, "text": f"Step {iid} breaks a rule: {p}."})
@@ -1356,9 +1357,12 @@ def brief_section(repo: Path, decl: dict, rows: list[dict] | None = None) -> str
            f"Marketplaces: {', '.join(data['marketplaces']) or 'NONE DECLARED'} (catalog: {', '.join((catalog.get('marketplaces') or {}).keys())}). "
            f"Steps: {len(left)} open, {len(done)} done, {len(gaps)} gaps."]
     delegated = {mp: ref for mp, ref in delegated_publish(decl).items() if mp in data["marketplaces"]}
-    if delegated:
-        out.append("Publish press delegated to agents (owner-recorded in .launch.yaml): " + ", ".join(f"{mp} -> {ref}" for mp, ref in delegated.items())
+    holding = {mp: ref for mp, ref in delegated.items() if not delegation_problem(ref, board, prefixes | board.prefixes)}
+    if holding:
+        out.append("Publish press delegated to agents (owner-recorded in .launch.yaml): " + ", ".join(f"{mp} -> {ref}" for mp, ref in holding.items())
                    + ". Carry it in that ticket; never add a publish step for Jarad on these marketplaces.")
+    for mp in sorted(set(delegated) - set(holding)):
+        out.append(f"Publish delegation for {mp} does not hold ({delegation_problem(delegated[mp], board, prefixes | board.prefixes)}): see its gap.")
     if left:
         out.append("Open steps (n|id|kind|title):")
         out += [f"{n}|{i['id']}|{i.get('kind')}|{str(i.get('title'))[:90]}" for n, i in enumerate(items, 1) if i.get("status") != "done"]

@@ -350,6 +350,7 @@ def load_declaration(repo: Path) -> dict:
         launch_critical=_list(cut.get("launch_critical")),
         after_launch=_list(cut.get("after_launch")),
         publish_delegated={str(k).strip(): str(v).strip() for k, v in delegated.items() if str(k).strip() and v is not None and str(v).strip()},
+        publish_delegated_malformed=data.get("publish_delegated") is not None and not isinstance(data.get("publish_delegated"), dict),
         focus=_list(polish.get("focus")),
         qa=_list(polish.get("qa")),
         wip=wip,
