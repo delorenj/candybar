@@ -812,6 +812,22 @@ def delegation_problem(ref: str, board: Board, prefixes: set[str]) -> str:
     return ""
 
 
+def agent_owned(data: dict, decl: dict, board: Board, prefixes: set[str]) -> set[str]:
+    """Tickets recorded as agent-owned through supported operations, fail-closed: the ref of an `agent` requirement entry
+    that holds, or of a publish delegation that holds, read off this board and not cancelled. A hold label on one of
+    them (needs-input, human) stays on the ticket; it is shown, not turned into an owner step."""
+    if not board.ok:
+        return set()
+    ids = {i.get("id") for i in data["items"] if isinstance(i, dict)}
+    out = {ref for ref in delegated_publish(decl).values() if not delegation_problem(ref, board, prefixes | board.prefixes)}
+    for entry in data["requirements"].values():
+        if isinstance(entry, dict) and entry.get("status") == "agent" and not requirement_problem(entry, ids):
+            ref = entry.get("ref")
+            if isinstance(ref, str) and not delegation_problem(ref, board, prefixes | board.prefixes):
+                out.add(ref)
+    return out
+
+
 def compute_gaps(data: dict, catalog: dict, board: Board, decl: dict, broken: dict[str, list[str]], prefixes: set[str]) -> list[dict]:
     gaps: list[dict] = []
     items = [i for i in data["items"] if isinstance(i, dict)]
@@ -843,16 +859,12 @@ def compute_gaps(data: dict, catalog: dict, board: Board, decl: dict, broken: di
         referenced: set[str] = set()
         for it in items:
             referenced |= refs_in_item(it, prefixes | board.prefixes)
-        carries = {ref: mp for mp, ref in delegated_publish(decl).items()}
+        owned = agent_owned(data, decl, board, prefixes)
         for t in board.open_tickets():
-            if (t["ref"] in crit or t["ref"] in carries) and t["waiting"] and t["ref"] not in referenced:
+            # Recorded agent-owned work is not an owner step, whatever hold label it carries; the agent list shows the label.
+            if t["ref"] in crit and t["waiting"] and t["ref"] not in referenced and t["ref"] not in owned:
                 labels = ', '.join(l for l in t['labels'] if l in WAIT_LABELS)
-                if t["ref"] in carries:  # the owner delegated this ticket's press, yet it says it waits on him: one of the two is stale
-                    text = (f"{t['ref']} carries the delegated publish press for {carries[t['ref']]} but is labelled waiting on you ({labels}): "
-                            f"drop the stale label, or add the step that is really yours: {t['title']}")
-                else:
-                    text = f"{t['ref']} is launch-critical and waiting on you ({labels}) but no step references it: {t['title']}"
-                gaps.append({"kind": "waiting", "id": t["ref"], "text": text})
+                gaps.append({"kind": "waiting", "id": t["ref"], "text": f"{t['ref']} is launch-critical and waiting on you ({labels}) but no step references it: {t['title']}"})
         if board.unreadable:
             refs = sorted(board.unreadable, key=lambda r: (r.split("-")[0], int(r.rsplit("-", 1)[1])))
             n = len(refs)
@@ -879,7 +891,7 @@ def compute_gaps(data: dict, catalog: dict, board: Board, decl: dict, broken: di
     return gaps
 
 
-def agent_work(decl: dict, board: Board) -> list[dict]:
+def agent_work(decl: dict, board: Board, owned: set[str] | frozenset = frozenset()) -> list[dict]:
     if not board.ok:
         return []
     crit = launch_critical(decl, board)
@@ -888,7 +900,8 @@ def agent_work(decl: dict, board: Board) -> list[dict]:
     for t in board.open_tickets():
         blocker = LP.launch_blocker({"bug": t["bug"], "origin": t["origin"], "pri": t["pri"]})
         if t["ref"] in crit or blocker or t["ref"] in carries:
-            out.append({**t, "why": "owner-filed High/Urgent bug" if blocker else "launch-critical" if t["ref"] in crit else "delegated publish"})
+            out.append({**t, "owned": t["ref"] in owned,
+                        "why": "owner-filed High/Urgent bug" if blocker else "launch-critical" if t["ref"] in crit else "delegated publish"})
     return out
 
 
@@ -917,7 +930,7 @@ def build_model(repo: Path, decl: dict, data: dict, catalog: dict, board: Board,
         "schema": SCHEMA, "product": proj["name"], "finish_line": decl.get("finish_line") or "", "epic": decl.get("epic") or "",
         "declared": decl.get("declared") or "", "marketplaces": data["marketplaces"],
         "marketplace_names": {m: (catalog.get("marketplaces") or {}).get(m, m) for m in data["marketplaces"]},
-        "items": items, "requirements": rows, "gaps": gaps, "agent_work": agent_work(decl, board),
+        "items": items, "requirements": rows, "gaps": gaps, "agent_work": agent_work(decl, board, agent_owned(data, decl, board, prefixes)),
         "publish_delegated": [{"marketplace": mp, "ref": ref, "problem": delegation_problem(ref, board, prefixes | board.prefixes)}
                               for mp, ref in delegated_publish(decl).items() if mp in data["marketplaces"]
                               and not any(i.get("kind") == "publish" and i.get("marketplace") == mp for i in items)],
@@ -1067,7 +1080,7 @@ def agent_section(model: dict, board: Board, linker: Linker) -> str:
     else:
         out.append(f"<p class=\"muted\">{len(work)} open launch-critical ticket{'s' if len(work) != 1 else ''} and owner-filed High or Urgent bug{'s' if len(work) != 1 else ''} stand between the product and the publish step.</p><ul class=\"agent\">")
         for t in work:
-            out.append(f"<li>{linker.chip(t['ref'])} <span>{inline(t['title'])}</span><span class=\"pill{' warn' if t['waiting'] else ''}\">{esc(t['lane'])}{' - waiting on you' if t['waiting'] else ''}</span>"
+            out.append(f"<li>{linker.chip(t['ref'])} <span>{inline(t['title'])}</span><span class=\"pill{' warn' if t['waiting'] else ''}\">{esc(t['lane'])}{(' - agent-owned, hold label kept' if t.get('owned') else ' - waiting on you') if t['waiting'] else ''}</span>"
                        + (f"<span class=\"pill bad\">{esc(t['why'])}</span>" if t["why"] != "launch-critical" else "") + "</li>")
         out.append("</ul>")
     out.append("</div></section>")
