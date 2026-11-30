@@ -1,5 +1,15 @@
 # Autonomous adversarial review (act, do not wait)
 
+## Provider gate
+
+Read `.project.json` `ticket_provider.type` before this protocol. Only an
+explicit `plane` binding activates the Plane-only review lifecycle and `px`
+commands below. For `trello`, use only supported Trello reads and report the
+result; stop before any review transition, Krebs label, dispatch, or `px`
+command. This document adds no Trello review workflow. Missing, unsupported,
+or malformed bindings stop board work for repair, never default to Plane.
+Render-time provider and `role.yaml` do not override the canonical manifest.
+
 > **Krebs lifecycle v2 (2026-11-14).** "Review lane" means In Progress + `lifecycle:review`;
 > `tp transition <id> started` and the review/decision lanes no longer exist. The verdict giver
 > is the PM (Launch Directors are retired; Krebs sends the PM a `ticket-review` turn). Accepted:
@@ -7,7 +17,7 @@
 > re-dispatches. This independent review is the PM's evidence for code (the reviewer is never the
 > implementer), and never a dispatch.
 
-Status: sentinel engine protocol (provider-agnostic)
+Status: sentinel engine protocol (Plane-only review workflow)
 
 ## Purpose
 
@@ -20,7 +30,8 @@ actively tries to break the work, surface unmet acceptance criteria, hidden
 regressions, and drift. On a clean adversarial verdict the loop treats the
 ticket as done and moves on — through the ticket-provider adapter
 (`tp transition <id> <state>`) — and emits a BloodBank decision event carrying
-the full report. This works identically on Plane or Trello.
+the full report. This lifecycle is Plane-only; the Trello adapter does not
+implement this review workflow.
 
 The operator's verification is **deferred** to end-of-product QA over the review
 lane, backed by a queryable decision trail. A downstream regression rollback is

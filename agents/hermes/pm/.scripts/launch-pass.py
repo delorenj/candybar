@@ -48,6 +48,8 @@ Declaration (`.launch.yaml`, no status inside):
   cut_line:                      # optional ranking hint; the board stays the truth
     launch_critical: [..]
     after_launch: [..]
+  publish_delegated:             # optional, launch only, owner-recorded: the final publish press on a marketplace is
+    google_play: <BOARD-n>       #   agent work under this ticket (docs/launch-dashboard.md), not a step for the owner
   polish:                        # `mode: polish` only
     focus: [ux, physics]         # optional hint areas, never a limit: anything is ticketable
     qa: ["mise run qa:explore"]  # optional repo commands a QA cycle may run (exploratory harness, e2e, screenshots)
@@ -332,6 +334,7 @@ def load_declaration(repo: Path) -> dict:
         mode = "develop"
     cut = data.get("cut_line") if isinstance(data.get("cut_line"), dict) else {}
     polish = data.get("polish") if isinstance(data.get("polish"), dict) else {}
+    delegated = data.get("publish_delegated") if isinstance(data.get("publish_delegated"), dict) else {}
     wip = _int(polish.get("wip"), POLISH_WIP_DEFAULT)
     decl.update(
         mode=mode,
@@ -346,6 +349,7 @@ def load_declaration(repo: Path) -> dict:
         scopes=_list(data.get("scopes")),
         launch_critical=_list(cut.get("launch_critical")),
         after_launch=_list(cut.get("after_launch")),
+        publish_delegated={str(k).strip(): str(v).strip() for k, v in delegated.items() if str(k).strip() and v is not None and str(v).strip()},
         focus=_list(polish.get("focus")),
         qa=_list(polish.get("qa")),
         wip=wip,

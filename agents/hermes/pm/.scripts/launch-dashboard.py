@@ -538,7 +538,7 @@ def info_from_raw(ref: str, t: dict, proj: dict) -> dict:
         "url": t.get("url") or plane_url(proj, ref), "gist": gist(t),
         "waiting": owner_waiting(labels, t.get("state_group") or ""),
         "bug": any(l in ("bug", "kind:bug") for l in labels),
-        "origin": "agent" if (t.get("external_id") or t.get("external_source")) else "owner",
+        "origin": "agent" if (t.get("external_id") or t.get("external_source") or "agent-filed" in labels) else "owner",
     }
 
 
@@ -585,7 +585,7 @@ def gather(repo: Path, decl: dict, proj: dict, wanted: set[str], rows: list[dict
     the rest come from the cache (marked stale) so a render never outlives the pass's tool call."""
     b = Board()
     try:
-        _, where, groups = LP.ref_dirs(repo, decl)
+        _, where, groups, _ = LP.ref_dirs(repo, decl)
     except Exception as e:
         b.error = f"{type(e).__name__}: {e}"[:160]
         return b
@@ -791,6 +791,27 @@ class Linker:
 
 # ----------------------------------------------------------------------------- the model + gaps
 
+def delegated_publish(decl: dict) -> dict[str, str]:
+    """The declaration's owner-recorded `publish_delegated` map: marketplace -> the agent ticket that carries its final press."""
+    d = decl.get("publish_delegated")
+    return {str(k): str(v) for k, v in d.items()} if isinstance(d, dict) else {}
+
+
+def delegation_problem(ref: str, board: Board, prefixes: set[str]) -> str:
+    """Why a delegated publish ticket does not hold, fail-closed: empty only for a ticket read off this board and not cancelled."""
+    if not LP.REF.match(ref):
+        return f"{ref!r} is not a ticket ref"
+    if prefixes and ref.split("-")[0] not in prefixes:
+        return f"{ref} is not on this board"
+    if not board.ok:
+        return f"the board could not be read, so {ref} is unproven"
+    if not board.known(ref):
+        return f"{ref} is not on the board"
+    if board.group(ref) == "cancelled":
+        return f"{ref} is cancelled"
+    return ""
+
+
 def compute_gaps(data: dict, catalog: dict, board: Board, decl: dict, broken: dict[str, list[str]], prefixes: set[str]) -> list[dict]:
     gaps: list[dict] = []
     items = [i for i in data["items"] if isinstance(i, dict)]
@@ -822,17 +843,33 @@ def compute_gaps(data: dict, catalog: dict, board: Board, decl: dict, broken: di
         referenced: set[str] = set()
         for it in items:
             referenced |= refs_in_item(it, prefixes | board.prefixes)
+        carries = {ref: mp for mp, ref in delegated_publish(decl).items()}
         for t in board.open_tickets():
             if t["ref"] in crit and t["waiting"] and t["ref"] not in referenced:
-                gaps.append({"kind": "waiting", "id": t["ref"], "text": f"{t['ref']} is launch-critical and waiting on you ({', '.join(l for l in t['labels'] if l in WAIT_LABELS)}) but no step references it: {t['title']}"})
+                labels = ', '.join(l for l in t['labels'] if l in WAIT_LABELS)
+                if t["ref"] in carries:  # the owner delegated this ticket's press, yet it says it waits on him: one of the two is stale
+                    text = (f"{t['ref']} carries the delegated publish press for {carries[t['ref']]} but is labelled waiting on you ({labels}): "
+                            f"drop the stale label, or add the step that is really yours: {t['title']}")
+                else:
+                    text = f"{t['ref']} is launch-critical and waiting on you ({labels}) but no step references it: {t['title']}"
+                gaps.append({"kind": "waiting", "id": t["ref"], "text": text})
         if board.unreadable:
             refs = sorted(board.unreadable, key=lambda r: (r.split("-")[0], int(r.rsplit("-", 1)[1])))
             n = len(refs)
             gaps.append({"kind": "unreadable", "id": refs[0], "text": f"{n} ticket{'s' if n != 1 else ''} could not be read: {', '.join(refs)}; the page cannot prove completeness "
                                                                        f"(a ticket waiting on you may be among them). The next apply reads them again."})
+    delegated = delegated_publish(decl)
     for mp in data["marketplaces"]:
-        if not any(i.get("kind") == "publish" and i.get("marketplace") == mp for i in items):
-            gaps.append({"kind": "publish", "id": mp, "text": f"{(catalog.get('marketplaces') or {}).get(mp, mp)} has no `publish` item: add the final submit or publish step."})
+        name = (catalog.get('marketplaces') or {}).get(mp, mp)
+        if any(i.get("kind") == "publish" and i.get("marketplace") == mp for i in items):
+            continue
+        if mp in delegated:
+            why = delegation_problem(delegated[mp], board, prefixes | board.prefixes)
+            if why:
+                gaps.append({"kind": "publish", "id": mp, "text": f"{name}: the declaration delegates the final publish press to {delegated[mp]}, but {why}: "
+                                                                  f"fix the ticket or the declaration, or add a `publish` item."})
+            continue
+        gaps.append({"kind": "publish", "id": mp, "text": f"{name} has no `publish` item: add the final submit or publish step."})
     for iid, probs in broken.items():
         for p in probs:
             gaps.append({"kind": "item", "id": iid, "text": f"Step {iid} breaks a rule: {p}."})
@@ -845,11 +882,12 @@ def agent_work(decl: dict, board: Board) -> list[dict]:
     if not board.ok:
         return []
     crit = launch_critical(decl, board)
+    carries = set(delegated_publish(decl).values())
     out = []
     for t in board.open_tickets():
         blocker = LP.launch_blocker({"bug": t["bug"], "origin": t["origin"], "pri": t["pri"]})
-        if t["ref"] in crit or blocker:
-            out.append({**t, "why": "owner-filed High/Urgent bug" if blocker else "launch-critical"})
+        if t["ref"] in crit or blocker or t["ref"] in carries:
+            out.append({**t, "why": "owner-filed High/Urgent bug" if blocker else "launch-critical" if t["ref"] in crit else "delegated publish"})
     return out
 
 
@@ -879,6 +917,9 @@ def build_model(repo: Path, decl: dict, data: dict, catalog: dict, board: Board,
         "declared": decl.get("declared") or "", "marketplaces": data["marketplaces"],
         "marketplace_names": {m: (catalog.get("marketplaces") or {}).get(m, m) for m in data["marketplaces"]},
         "items": items, "requirements": rows, "gaps": gaps, "agent_work": agent_work(decl, board),
+        "publish_delegated": [{"marketplace": mp, "ref": ref, "problem": delegation_problem(ref, board, prefixes | board.prefixes)}
+                              for mp, ref in delegated_publish(decl).items() if mp in data["marketplaces"]
+                              and not any(i.get("kind") == "publish" and i.get("marketplace") == mp for i in items)],
         "counts": {"open": sum(1 for i in items if i.get("status") != "done"), "done": sum(1 for i in items if i.get("status") == "done"), "gaps": len(gaps)},
         "complete": not gaps, "catalog_checked": catalog.get("checked", ""),
     }
@@ -1115,6 +1156,13 @@ def render_page(model: dict, linker: Linker, board: Board, reply_hint: str, now_
         if it.get("kind") == "publish":
             w(f"<div class=\"f\"><h4>Agent work</h4><p>{agent_pointer(model, board)}</p></div>")
         w("</div></details>")
+    for d in model.get("publish_delegated") or []:  # a delegated press is agent work: a note and the agent list, never a card for Jarad
+        if not agent_listed:
+            agent_listed = True
+            w(agent_section(model, board, linker))
+        state = f"<span class=\"pill bad\">{esc(d['problem'])}</span>" if d["problem"] else "<span class=\"pill ok\">agent work</span>"
+        w(f"<div class=\"f delegated\" id=\"publish-{esc(d['marketplace'])}\"><h4>Publishing on {esc(mp_names.get(d['marketplace'], d['marketplace']))}</h4>"
+          f"<p>The declaration delegates the final publish press to agents under {linker.chip(d['ref'])} {state}. It is not a step for you.</p></div>")
     w("</div>")
     w("<h2>Store checklist</h2>")
     for mp in model["marketplaces"]:
@@ -1158,8 +1206,8 @@ def driver_commit() -> str:
 
 # ------------------------------------------------------------------------------------ pipeline
 
-def wanted_refs(data: dict, prefixes: set[str]) -> set[str]:
-    out: set[str] = set()
+def wanted_refs(data: dict, prefixes: set[str], decl: dict | None = None) -> set[str]:
+    out: set[str] = {r for r in delegated_publish(decl or {}).values() if LP.REF.match(r)}
     for it in data["items"]:
         if isinstance(it, dict):
             out |= refs_in_item(it, prefixes)
@@ -1178,7 +1226,7 @@ def render(repo: Path, decl: dict, data: dict, out_dir: Path) -> tuple[dict, Boa
     catalog = load_catalog()
     proj = project_info(repo)
     prefixes = ticket_prefixes(repo, decl)
-    board = gather(repo, decl, proj, wanted_refs(data, prefixes), cache_file=CARDS_FILE)
+    board = gather(repo, decl, proj, wanted_refs(data, prefixes, decl), cache_file=CARDS_FILE)
     repoidx = RepoIndex(repo, decl)
     model = build_model(repo, decl, data, catalog, board, repoidx, proj, prefixes)
     linker = Linker(board, repoidx, prefixes, proj)
@@ -1294,7 +1342,7 @@ def brief_section(repo: Path, decl: dict, rows: list[dict] | None = None) -> str
     catalog = load_catalog()
     proj = project_info(repo)
     prefixes = ticket_prefixes(repo, decl)
-    board = gather(repo, decl, proj, wanted_refs(data, prefixes), rows=rows)
+    board = gather(repo, decl, proj, wanted_refs(data, prefixes, decl), rows=rows)
     ctx = item_ctx(data, catalog, prefixes)
     broken = broken_items(data, ctx)
     gaps = compute_gaps(data, catalog, board, decl, broken, prefixes)
@@ -1307,6 +1355,10 @@ def brief_section(repo: Path, decl: dict, rows: list[dict] | None = None) -> str
            "A step is Jarad's only when no agent path exists. Never add a verify-the-build step. Check a step only after you read its `done_when`.",
            f"Marketplaces: {', '.join(data['marketplaces']) or 'NONE DECLARED'} (catalog: {', '.join((catalog.get('marketplaces') or {}).keys())}). "
            f"Steps: {len(left)} open, {len(done)} done, {len(gaps)} gaps."]
+    delegated = {mp: ref for mp, ref in delegated_publish(decl).items() if mp in data["marketplaces"]}
+    if delegated:
+        out.append("Publish press delegated to agents (owner-recorded in .launch.yaml): " + ", ".join(f"{mp} -> {ref}" for mp, ref in delegated.items())
+                   + ". Carry it in that ticket; never add a publish step for Jarad on these marketplaces.")
     if left:
         out.append("Open steps (n|id|kind|title):")
         out += [f"{n}|{i['id']}|{i.get('kind')}|{str(i.get('title'))[:90]}" for n, i in enumerate(items, 1) if i.get("status") != "done"]

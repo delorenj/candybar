@@ -152,7 +152,9 @@ fi
 
 commit_paths() {  # commit_paths <path>... ; 0 on success, unstages its own paths on refusal
   git add -- "$@" 2>/dev/null || { git reset -q -- "$@" 2>/dev/null; return 1; }
-  if git commit -q --only -m "evidence($agent): land pass outputs ($# files)
+  # ALLOW_PRIMARY_COMMIT: this is the one sanctioned commit in a shared primary checkout (path-scoped, pushed this
+  # pass). A worktrees-only repo's guard (~/.agents/git/hooks, .worktrees-only) refuses every other commit there.
+  if ALLOW_PRIMARY_COMMIT=1 git commit -q --only -m "evidence($agent): land pass outputs ($# files)
 
 Committed by .scripts/land-outputs.sh after the board pass, so the pass's own
 evidence never dangles in the checkout. Paths: $paths_cfg" -- "$@" >/dev/null 2>"$gitdir/land-outputs-commit.err"; then
