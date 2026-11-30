@@ -809,6 +809,8 @@ def delegation_problem(ref: str, board: Board, prefixes: set[str]) -> str:
         return f"{ref} is not on the board"
     if board.group(ref) == "cancelled":
         return f"{ref} is cancelled"
+    if board.group(ref) not in LP.OPEN:  # a closed ticket carries nothing; publication is proven by the store read-back, never by a closed ticket
+        return f"{ref} is closed, so nothing carries the press (delegate it to an open ticket)"
     return ""
 
 
@@ -1374,6 +1376,11 @@ def brief_section(repo: Path, decl: dict, rows: list[dict] | None = None) -> str
     if holding:
         out.append("Publish press delegated to agents (owner-recorded in .launch.yaml): " + ", ".join(f"{mp} -> {ref}" for mp, ref in holding.items())
                    + ". Carry it in that ticket; never add a publish step for Jarad on these marketplaces.")
+    owned = agent_owned(data, decl, board, prefixes)
+    held = [t for t in board.open_tickets() if t["ref"] in owned and t["waiting"]] if board.ok else []
+    if held:
+        out.append("Agent-owned tickets that keep an owner hold label (no gap; check each label still means agent work, never relabel to clear a gap): "
+                   + ", ".join(f"{t['ref']} ({', '.join(l for l in t['labels'] if l in WAIT_LABELS)})" for t in held))
     for mp in sorted(set(delegated) - set(holding)):
         out.append(f"Publish delegation for {mp} does not hold ({delegation_problem(delegated[mp], board, prefixes | board.prefixes)}): see its gap.")
     if left:
