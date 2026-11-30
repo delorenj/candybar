@@ -814,6 +814,14 @@ def delegation_problem(ref: str, board: Board, prefixes: set[str]) -> str:
     return ""
 
 
+def item_refs(data: dict, prefixes: set[str]) -> set[str]:
+    out: set[str] = set()
+    for it in data["items"]:
+        if isinstance(it, dict):
+            out |= refs_in_item(it, prefixes)
+    return out
+
+
 def agent_owned(data: dict, decl: dict, board: Board, prefixes: set[str]) -> set[str]:
     """Tickets recorded as agent-owned through supported operations, fail-closed: the ref of an `agent` requirement entry
     that holds, or of a publish delegation that holds, read off this board and not cancelled. A hold label on one of
@@ -932,7 +940,7 @@ def build_model(repo: Path, decl: dict, data: dict, catalog: dict, board: Board,
         "schema": SCHEMA, "product": proj["name"], "finish_line": decl.get("finish_line") or "", "epic": decl.get("epic") or "",
         "declared": decl.get("declared") or "", "marketplaces": data["marketplaces"],
         "marketplace_names": {m: (catalog.get("marketplaces") or {}).get(m, m) for m in data["marketplaces"]},
-        "items": items, "requirements": rows, "gaps": gaps, "agent_work": agent_work(decl, board, agent_owned(data, decl, board, prefixes)),
+        "items": items, "requirements": rows, "gaps": gaps, "agent_work": agent_work(decl, board, agent_owned(data, decl, board, prefixes) - item_refs(data, prefixes | board.prefixes)),
         "publish_delegated": [{"marketplace": mp, "ref": ref, "problem": delegation_problem(ref, board, prefixes | board.prefixes)}
                               for mp, ref in delegated_publish(decl).items() if mp in data["marketplaces"]
                               and not any(i.get("kind") == "publish" and i.get("marketplace") == mp for i in items)],
@@ -1377,6 +1385,7 @@ def brief_section(repo: Path, decl: dict, rows: list[dict] | None = None) -> str
         out.append("Publish press delegated to agents (owner-recorded in .launch.yaml): " + ", ".join(f"{mp} -> {ref}" for mp, ref in holding.items())
                    + ". Carry it in that ticket; never add a publish step for Jarad on these marketplaces.")
     owned = agent_owned(data, decl, board, prefixes)
+    owned -= item_refs(data, prefixes | board.prefixes)  # a ticket a step references waits on Jarad through that step
     held = [t for t in board.open_tickets() if t["ref"] in owned and t["waiting"]] if board.ok else []
     if held:
         out.append("Agent-owned tickets that keep an owner hold label (no gap; check each label still means agent work, never relabel to clear a gap): "
