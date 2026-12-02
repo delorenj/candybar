@@ -108,3 +108,13 @@ Inline layers (no subagent tool in this session): blind, edge-case and verificat
 - Deploy (commit 7926b63): container rebuilt, alembic ran 0006 -> 0007, `/healthz` 200; `candybar-executor` restarted, schema guard open at 0007. `deploy-smoke` fired at 16:32:00Z (success, memory 256 KiB, cpu 0.07). All six registered candybars read `enabled: true`.
 - Live disabled proof on `hello-node` (`*/5`, example job, no side effects): disabled at 16:32Z -> `/schedule` showed only its past rows that ran, `/schedule/next` moved on, and the 16:35 tick dispatched 1 candybar (deploy-smoke only); re-enabled at 16:35Z -> it fired at 16:40:00Z (success), no catch-up run. Restored to enabled.
 - Live read-only `candybar migrate plan --write` on a throwaway ledger for `systemd:cache-prune-daily.timer`: probed the real timer (enabled/active, next 09:24:53Z with its jitter), resolved the linked unit file to `~/code/infra/systemd/user/cache-prune-daily.timer` for the rollback command, computed the candybar fires in New York time, and refused on the missing source-of-truth commit (exit 1). No job was migrated; the committed ledger is empty.
+
+### Current reconciliation (CAND-37, 2026-11-29)
+
+The Verification/Results above describe the **2026-10-26 deployment**, not current
+runtime or a new acceptance verdict. The ledger is no longer empty and 0007 is
+not the current head. See [the eight live criteria, revised test outcomes,
+current read-only observations and open independent-review gate](cand-37-acceptance-evidence-20261129.md).
+Later wave entries, deliberate decommissions and removed timer sources remain
+authoritative; this reconciliation does not repeat cutovers or authorize their
+restoration.

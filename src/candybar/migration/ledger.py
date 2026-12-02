@@ -270,7 +270,7 @@ def _safe_load(text: str) -> Any:
     The ledger is ~160 KB and the watcher reads it on every reconcile, so the
     pure-Python scanner dominated `candybar watch` CPU.
     """
-    return yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))  # noqa: S506 -- safe loaders only
+    return yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
 
 
 def load_ledger(path: Path) -> Ledger:
@@ -313,6 +313,13 @@ def save_ledger(path: Path, ledger: Ledger) -> None:
             os.fsync(handle.fileno())
         os.chmod(tmp, mode)
         os.replace(tmp, path)
+        # Persist the new directory entry as well as the file contents. A
+        # successful rename alone need not survive a host interruption.
+        directory = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
@@ -355,7 +362,9 @@ def locked(path: Path, wait: float = 0.0) -> Iterator[None]:
                         f"another `candybar migrate` holds {path.parent}; retry"
                     ) from exc
                 # Bounded lock-acquisition poll, not a schedule (AD-1 clock guard).
-                threading.Event().wait(min(_LOCK_POLL_S, max(deadline - time.monotonic(), 0.001)))
+                threading.Event().wait(
+                    min(_LOCK_POLL_S, max(deadline - time.monotonic(), 0.001))
+                )
         yield
     finally:
         os.close(fd)

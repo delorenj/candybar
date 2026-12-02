@@ -1,0 +1,5 @@
+[candybar]
+schedule = '* * * * *'
+[candybar.runner]
+kind = 'exec'
+argv = ['/bin/true']

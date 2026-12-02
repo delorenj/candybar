@@ -161,7 +161,8 @@ before the general reconcile below.
 7. **Held tickets.** `lifecycle:needs-input` (a person), `lifecycle:blocked` (a ticket or
    external thing) or `lifecycle:human` (the owner has the ticket: leave it entirely alone, no
    comment, no label change) holds no slot. If you can answer from the roadmap or the evidence comments,
-   answer in one comment; otherwise record the exact external blocker (credentials,
+   answer in one comment (a `[tag]`-led comment such as `[px-agent:<client>]` is another agent's
+   note even when Plane names the owner: it never answers a needs-input question for him); otherwise record the exact external blocker (credentials,
    third-party access, paid actions, undecided product decisions) and leave it.
 8. **Anti-stall.** Never end a pass with a handed-back ticket and a delivered verdict still
    unapplied. "Looks good, waiting on the operator" is not a pass state: apply the verdict or

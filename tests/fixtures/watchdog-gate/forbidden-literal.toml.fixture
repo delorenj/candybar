@@ -1,0 +1,6 @@
+[candybar]
+name = 'candybar-watchdog'
+schedule = '* * * * *'
+[candybar.runner]
+kind = 'exec'
+argv = ['/bin/true']

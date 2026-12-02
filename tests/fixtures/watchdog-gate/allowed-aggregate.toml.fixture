@@ -1,0 +1,12 @@
+[candybars.watchdog-canary]
+schedule = '* * * * *'
+noise = true
+[candybars.watchdog-canary.runner]
+kind = 'exec'
+argv = ['/bin/sh', '-c', 'true']
+
+[candybars.candybar-watchdog-helper]
+schedule = '* * * * *'
+[candybars.candybar-watchdog-helper.runner]
+kind = 'exec'
+argv = ['/bin/true']
