@@ -105,7 +105,7 @@ resolve_secret_value() {
   value="${1:-}"
   case "$value" in
     op://*)
-      command -v op >/dev/null 2>&1 || die "1Password CLI is required for the configured Plane credential"
+      command -v op >/dev/null 2>&1 || die "op CLI is required for the configured Plane credential"
       op read "$value" || die "failed to resolve the configured Plane credential"
       ;;
     *) printf '%s' "$value" ;;

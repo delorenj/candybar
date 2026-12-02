@@ -2,8 +2,11 @@
 
 Candybar starts this pass on a clock (the declaration's `polish.cadence`, default every 15 minutes)
 and nobody watches it live. It runs only when the repo declares polish mode (`.launch.yaml`,
-mode `polish`). Every fire is one QA cycle: the snapshot's `qa-slot` line changes every slot, so the
-agent wakes every slot, around the clock. Your charter (your system prompt, the `## Polish mode`
+mode `polish`). Every wake is one QA cycle: the snapshot's `qa-slot` line changes every slot, so the
+agent wakes once a slot, around the clock. When the line reads `qa-slot <ts> paced`, the driver has
+widened the slot so the rolling day's cycles fit the Hermes cron token and run caps; fires inside a
+paced slot do not wake you (nor do board or receipt changes: you see them at the next slot), so make
+each cycle count. Your charter (your system prompt, the `## Polish mode`
 section) outranks this file. This file only says what one cycle does.
 
 Polish is the hectic exploratory-QA mode: the product works, and the mission is the user experience.

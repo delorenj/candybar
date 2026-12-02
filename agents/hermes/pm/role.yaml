@@ -134,7 +134,7 @@ provisioned_by: hermes-agent-template
 # The template commit this role was rendered from; `flume remediate
 # hermes.pm-scaffold` moves it when it refreshes the scaffold to a newer pin.
 # The pjangler shell prompt shows it as the PM's manifest version.
-template_rev: "d7671d76c3ca9c3621a5641134069520c8fd3494"
+template_rev: "2c655fd9bff05864c2501419977e2ac2f8dc9a87"
 deployment:
   local_only: false
   systemd: required
