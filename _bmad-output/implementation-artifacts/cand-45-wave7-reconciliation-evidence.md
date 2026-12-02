@@ -11,10 +11,10 @@ credential, ticket or service activation changes.
 | AC | Checkpoint |
 |---|---|
 | 1 | Nine entries reconciled below. Handoff/archive/pause preserved. Historical verify bookkeeping is not causal parity or intended-effect proof. |
-| 2 | Definitions and observed fire times match schedule/tz/service. A fresh explicit `/schedule/next` readback was not captured in this correction; do not claim full AC completion. |
+| 2 | Fresh Dec 2 definitions, global `/schedule/next`, and one-minute per-job next-fire windows match the contract; seven enabled jobs have expected UTC fires, scout paused and Claude archived have none. See Dec 2 supplement. |
 | 3 | Nine native timers absent/inactive on clean-path readback. Seven non-decommissioned rollback recipes replay successfully against a fake systemctl; vm-health restored timer parses. This is not live rollback certification. |
 | 4 | Pushed installer/docs provenance and three private installer cases verified. Installer intentionally preserves an already operator-enabled timer; it does not guarantee removal of every existing competing clock. |
-| 5 | Existing systemd outcome regression passes, including accepted exit 1 versus failed Result. Selected loaded properties/source checks retained; this is not proof that every job's intended effect happened or that every service directive was exhaustively compared with its pre-cutover revision. |
+| 5 | Dec 2 compares all explicit directives in eight retained service sources to pre-cutover revision and installed files, plus loaded allowlisted properties. Later OAuth timeout/accepted-exit changes are intentional owner changes, not migration preservation. Runner regression and unchanged vm-health ntfy function verified; see supplement. |
 | 6 | **Incomplete.** Successful scheduled vault persistence is evidenced, but inherited manager credential source and scout display/browser environment are not proven. |
 | 7 | **Incomplete.** First-fire bookkeeping joined below; bounded current effects distinguish mutations, no-ops and skipped runs. Allowances/scout causal parity and several historical/current effect joins remain missing. |
 | 8 | Correction + scoped checks complete; independent re-review pending. Doctor is **not green**, wider ruff has pre-existing findings. Ticket remains incomplete. |
@@ -342,3 +342,162 @@ Client-portal owner can recover existing evidence without scheduling anything:
   reran all three private cases/seven rollback replays; durable recipe above.
 - **F6:** Corrected local-to-UTC conversion; accepted pause as observation,
   removed invented owner-confirmation/resume ask; companion spec corrected.
+
+## Dec 2 read-only recovery supplement
+
+Live ticket read first at 11:12Z: eight ACs, In Progress, no hold/relation.
+Restrictions remain in force. The clean owned branch was merged with
+`git pull --no-rebase origin main` before edits; merge commit
+`ffa7f5a4ed0d5f811ea37ebfdab711e4483c9cdc` includes main `6459b17`.
+Only this document and the spec change log are edited; no ledger, policy, owner
+repository, credentials, live installs, manual invocations or lifecycle mutations.
+The following fresh evidence supplements, rather than rewrites, the Nov 29 record.
+
+### AC1/2/3 — fresh definitions, next fires and clocks
+
+At **2026-12-02 11:17:19Z**, GET `/candybars` returned exactly nine original
+names, each with its original systemd runner identity. A full list was filtered
+by the nine exact names; this does not exclude an alias with a different name.
+Allowances retains UUID `01a1793a-d2a0-7070-b267-4f6d3e41a3b5` and
+`project:client-portal`; scout remains disabled/unarchived, Claude disabled/archived.
+GET `/schedule/next` explicitly returned `deploy-smoke` at **11:18Z** (global
+next, not falsely attributed to a Wave 7 job). Per-job next-fire reads used the
+production `next_fire` helper from the next whole minute, followed by GET
+`/schedule?from=<expected>&to=<expected+1 minute>` and exact candybarId filtering.
+This bounds the read without an oversized registry-wide daily schedule query.
+All seven operating job rows matched the helper and committed contract:
+
+| Job | Next UTC fire returned by schedule API |
+|---|---|
+| allowances, vm-health, oauth-connections | Dec 2 11:20Z |
+| db-pull | Dec 2 13:05Z = 08:05 EST |
+| openrouter-sync | Dec 3 08:47Z = 03:47 EST |
+| staff-sso | Dec 2 12:07Z |
+| token-watch | Dec 2 13:30Z = 08:30 EST |
+| scout / Claude-token | no future row in queried minute; disabled / archived |
+
+All nine explicit `/usr/bin/systemctl --user is-enabled/is-active <name>.timer`
+reads again returned **not-found / inactive**, exit 4 for each verb. No transition
+is outstanding and no rollback was performed. Original rollback safety limits
+and decommission exclusions above still apply.
+
+### AC4/5 — source versus installed versus loaded service directives
+
+Read-only `git ls-remote origin refs/heads/main` for client-portal returned
+`25485c00542508708f1c365a605d237bcb7dec62`, equal to its current HEAD;
+`git merge-base --is-ancestor 0071dc9f719752c979792468dc9fe3706d8c4f48
+25485c00542508708f1c365a605d237bcb7dec62` exited 0. Thus the executed installer
+snapshot remains published, not merely a cached local ref.
+
+For each of the eight retained services (including paused scout, excluding
+removed Claude-token), all explicit non-comment directives were parsed by
+section/key preserving repeated values, comparing original owner source
+`f337c6f7049094132085b332604f24c974d8de1a` to current owner HEAD and installed
+`~/.config/systemd/user/<name>.service`. All eight installed files match current
+source directives and share the source inode. Complete changed-key sets:
+
+| Service | Original → current explicit changed keys |
+|---|---|
+| db-pull, allowances, vm-health | Environment |
+| openrouter-sync, staff-sso | Environment, ExecStart |
+| oauth-connections | Environment, SuccessExitStatus, TimeoutStartSec |
+| token-watch, scout | none |
+
+Environment values were neither printed nor copied. Later PATH/op-router owner
+work is recorded in `fc3412ea` and staff's `0d2f9e0d`; OpenRouter's payload
+change is recorded in `60c213bb`. OAuth's accepted exits were added in
+`047b292c`, and timeout changed **240 → 600 seconds** in later owner work.
+These are disclosed intentional post-cutover changes, not a claim that the
+original settings stayed byte-identical. No historical explicit EnvironmentFile,
+OnFailure or hardening directive was removed in these changed-key sets.
+
+Loaded allowlisted properties were read for all eight: EnvironmentFiles has the
+optional Candybar invocation file, OnFailure is empty; TimeoutStartUSec is
+15min db-pull, 5min OpenRouter/token-watch, infinity staff, 4h scout,
+3min allowances/vm-health and 10min OAuth. SuccessExitStatus is `1` for vm-health,
+`3 75` for OAuth and empty for the others. PrivateTmp/PrivateDevices,
+ProtectKernelTunables/Modules/ControlGroups/Home/System, NoNewPrivileges,
+LockPersonality, MemoryDenyWriteExecute, RestrictRealtime/SUIDSGID are no;
+RestrictAddressFamilies is unrestricted. CapabilityBoundingSet is the full
+manager default. These are observed defaults, not newly imposed hardening.
+This comparison covers explicit source directives plus these loaded properties,
+not every implicit systemd default or a historical manager environment snapshot.
+
+The `Effects.notify` implementation in `gateway/ops/cloud/vm-health.py` matches
+its f337c6f7 version exactly (extracted function SHA256
+`d13bcd6d1119861f0da2f424b61a25acafd5f68ba0cd5f67de1109449305aff0`),
+including `ntfy-alert`, title/priority and `--tags cloud`. No alert was sent.
+
+### AC7 — new intended-effect joins, not green-counter inference
+
+| Scheduled invocation | Fresh bounded journal evidence |
+|---|---|
+| allowances `2f3466a5-80c9-5ff7-837b-9cfe6aead929`, Dec 2 11:15:00.048078–11:15:06.830846Z; **fail exit 1** | Five journal records; parsed payload summary has **4 windows**, statuses **4 ok, 1 credential_error, 2 unfunded**, observed_at **11:15:00.115723Z**. This is partial collection, not a healthy complete collection. Installed `collect-allowances.py:819–827` enqueues before printing this summary; the summary supports successful local enqueue control flow, not independent remote bus delivery. No provider names/account IDs/secrets published. |
+| vm-health `48ffaaa3-cf4c-5f4a-9a14-9383735af53d`, Dec 2 11:15:00.301966–11:15:04.006008Z; **success exit 0** | Six journal records; exact payload literal `every container is up and healthy; the public endpoint answers through Caddy`, transfer/memory notes, no `PROBLEM ` prefix. `~/.local/state/automaticai-gateway/vm-health/last-run` contains **2026-12-02T11:15:03Z**, inside this invocation. Proves this health outcome and deadman update; not a notification-delivery test. |
+
+GET original allowances UUID `5489318d-e9f2-5211-aa7b-49ea0885b505` confirms
+scheduled success, Oct 26 17:25:00.056669–17:25:06.003740Z, no retained stderr.
+GET later `22497904-8265-58d4-8714-2a40e52bd193` confirms scheduled failure,
+Nov 12 17:05:00.266539–17:05:07.328716Z, stderr present but no causal
+`allowance collection failed`, Traceback, unavailable, unauthorized, 401 or 403
+literal. Exact bounded journal reads for both return **0 records**, as does
+native Oct 24–26 before 17:25Z (bounded to 100 records). The current credential
+error cannot be retroactively assigned to either historical run.
+
+### Concrete remaining dependencies — not a generic owner handoff
+
+- **Historical allowances parity:** recover an existing archived unit journal
+  or collector summary covering **Nov 12 17:05:00–17:05:08Z** and a comparable
+  pre-cutover native failure. The local user journal has neither; the API's
+  truncated stderr lacks cause. Oct 26's original invocation succeeded and must
+  not be substituted for the later failed re-cutover. Without an archived log,
+  this historical causal comparison cannot be recreated by a future job run.
+- **Manager credential provenance (AC6):** existing `gateway/ops/aai.py:137–169`
+  overrides inherited OP_SERVICE_ACCOUNT_TOKEN from the canonical file. Neither
+  successful OAuth persistence nor current service definitions identify its
+  historical source. Needed artifact: a retained secret-free per-invocation
+  source-selection receipt before that override for OAuth scheduled UUID
+  `e94197b2-8195-582c-aedf-9bbe2fc24637` (Nov 28 00:00Z), or equivalent historical
+  process provenance. None was found in the
+  inspected records. If none exists, owner must decide whether to authorize
+  future secret-free instrumentation and revise the historical-evidence gate;
+  future instrumentation cannot manufacture past provenance. Do not read tokens.
+- **Scout browser/display and causal mismatch (AC6/7):** concrete retained path
+  `~/.local/state/automaticai-gateway/free-scout/runs/20261027-0837-unorouter/`
+  contains `run.json`, `signup.result.{json,log}`, `apikey.result.{json,log}`,
+  `integrate.result.{json,log}`, and `spec.json`. Signup log mentions kapture but
+  contains no DISPLAY/WAYLAND_DISPLAY literal; that mention is not delivery
+  proof. Recover a retained browser/desktop child environment-presence receipt
+  joined to that run, if available. Native Oct 24–26 deploy failure versus this
+  integrate failure is a known different cause, not merely a missing label.
+  Last `20261112-0937-public-ai` and other Nov 12 records remain skipped/not_viable.
+  Owner must choose acceptance of documented different-cause historical failure
+  or a separately authorized future evidence contract; **do not resume scout**.
+
+AC1–4 are supported subject to the explicit alias/rollback/private-fixture limits;
+AC5 now has comprehensive explicit-source comparison and observed later changes.
+AC6/7 remain incomplete, and AC8 awaits independent exact-candidate review.
+No owner ticket/relation/label was created by this worker.
+
+### Dec 2 checks and limitations
+
+- `uv run pytest tests/test_systemd_runner.py tests/test_migrate_ops.py tests/test_migrate_ledger_native.py -q`: **124 passed, 7 skipped**, 4.98s; exact three-file ruff: **all checks passed**.
+- Embedded private recipe extracted and executed again: three installer cases,
+  seven rollback replays pass; vm-health parser exits 0 with the same unrelated
+  dangling code-tunnel warning. Fakes remain child-local, never exported.
+- Actual doctor from base in clean child PATH: **exit 2 unknown**, repo pass;
+  registry **254**, user timers **27**, system timers **26**, crontab **11**,
+  Hermes **22**. Both update-notifier-download/motd timer violations and
+  `hermes:earshot-pm:b0a35860840f` ownership unknown remain visible, unchanged.
+- `uv run ruff check . --output-format json`: **exit 1, 113 findings**
+  (109 agents, 3 tests, 1 scripts). No candidate Python edits or lint fixes.
+- Full `uv run pytest -q` **attempted, not completed**: timeout exit 124 at
+  65 seconds around 58%, with multiple failing cases already visible; no final
+  counts/tracebacks and no baseline attribution are claimed. A bounded `-q -x`
+  retry also timed out at 20s before any traceback. `tests/test_api_cli.py`
+  diagnostic selection does not exist (exit 4, no tests). Do not report full
+  suite green or label failures pre-existing without exact-base reproduction.
+- Read-only probes retained in profile scratch as `cand45-dec2-recover.py` and
+  `cand45-dec2-effects.py`; output contains allowlisted metadata/aggregates only.
+  No live installer, job run, migration/register, pause/resume, credential read,
+  raw environment output, client send, spend or service restart was performed.
