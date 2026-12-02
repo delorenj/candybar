@@ -181,13 +181,17 @@ The `hermes` runner invokes `hermes -p <profile> cron run <job_id> --wait
 --timeout <seconds>` on the host, via `PATH` or `CANDYBAR_HERMES`. Its stdout's
 final `cron-run-result` line refines exit-code failure with the attempt error
 and input + output token count; without a usable line the process outcome wins.
-Hermes waits up to the requested timeout (default 3600s); the executor kills
-its CLI 60s later. Verify the running gateway has the external-pin code before
-any fleet cutover. The historical wave 7.17 restart is not an instruction to
-restart it for this verification. `deploy/smoke/hermes/` is a transport-only
-no-agent canary, not proof of agent-mode delivery or monitor gates. For no-agent
-migration, use an `exec` runner directly with an `on_failure` argv to preserve
-`failure_deliver` (README, "Runner kinds").
+Hermes is requested to wait up to the timeout (default 3600s), but current
+Hermes does **not** enforce it while the inline trigger is still running;
+its deadline is checked only after the trigger returns (CAND-36 upstream
+blocker). Independently, the Candybar executor kills the CLI after the
+requested timeout plus 60s and records the process failure, not a Hermes
+`cron-run-result` timeout. Verify the running gateway has the external-pin
+code before any fleet cutover. The historical wave 7.17 restart is not an
+instruction to restart it for this verification. `deploy/smoke/hermes/` is a
+transport-only no-agent canary, not proof of agent-mode delivery or monitor
+gates. For no-agent migration, use an `exec` runner directly with an
+`on_failure` argv to preserve `failure_deliver` (README, "Runner kinds").
 
 ## Host steward (steward-contract.md section 4)
 
