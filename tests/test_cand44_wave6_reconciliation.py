@@ -47,7 +47,9 @@ ROOT = Path(__file__).resolve().parents[1]
 NY = "America/New_York"
 SOURCE_COMMIT = "9ff09c5d1237ebed21522078ec12368068aa2958"
 INTELLIFORIA = Path(os.environ.get("CAND44_SOURCE", "~/code/intelliforia")).expanduser()
-PRIVATE_REV = "7819ae59a41a873f4a4d0f09d8f977be49d1fc1a"
+# Last locally available pushed owner revision; all consumed files are also
+# byte-checked against the deployed checkout during the dated live evidence audit.
+PRIVATE_REV = "abbf0eaa88f3bf5842a5567ed11c8212079ad169"
 REQUIRE_PRIVATE = os.environ.get("CAND44_REQUIRE_PRIVATE") == "1"
 PRIVATE_FILES = (
     "infra/pull-prod/install.sh", "infra/pull-prod/intelliforia-repo-sync",
@@ -494,6 +496,49 @@ def test_cait_guard_executes_source_with_inversion_control(private_source, monke
     path.write_text(original.replace('.strip() == "1"', '.strip() != "1"'))
     with pytest.raises(AssertionError, match="Cait was sent"):
         assert_no_cait(runpy.run_path(str(path)))
+
+
+@needs_intelliforia
+@pytest.mark.parametrize("status,accepted", [(201, True), (503, False)])
+def test_actual_ntfy_consumer_resolves_reference_and_checks_acceptance(
+    private_source, monkeypatch, status, accepted
+):
+    """Exercise source request construction without reading a token or sending."""
+    monkeypatch.setattr(socket, "socket", _deny)
+    monkeypatch.setattr(urllib.request, "urlopen", _deny)
+    monkeypatch.setattr(subprocess, "run", _deny)
+    module = runpy.run_path(str(private_source / "scripts/client_health.py"))
+    consumer = module["send_ntfy"]
+    refs = []
+
+    def resolve(ref):
+        refs.append(ref)
+        return "synthetic-not-a-credential"
+
+    monkeypatch.setitem(consumer.__globals__, "_op_read", resolve)
+    requests = []
+
+    class Response:
+        def __enter__(self):
+            self.status = status
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def opener(request, timeout):
+        requests.append(request)
+        assert timeout == 20
+        return Response()
+
+    assert consumer("fixture", "synthetic", 2, "test", opener=opener) is accepted
+    assert refs == [module["NTFY_TOKEN_REF"]]
+    assert refs[0].startswith("op://DeLoSecrets/")
+    (request,) = requests
+    assert request.full_url == "https://ntfy.delo.sh/Intelliforia"
+    assert request.method == "POST"
+    assert request.data == b"synthetic"
+    assert request.get_header("Authorization") == "Bearer synthetic-not-a-credential"
 
 
 @needs_intelliforia
