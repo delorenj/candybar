@@ -163,3 +163,25 @@ AC7 DST+long-runner, AC8 checks+review.
   `git diff --check` base..HEAD clean; full worker suite 2337 passed /
   7 failed / 81 skipped with the same 7 failures reproduced on a git archive
   of the exact base (pre-existing, live-host dependent).
+
+## Read-only follow-up — 2026-12-02 (CAND-41)
+
+See `deploy/migration/evidence/wave-3-2026-12-02.md` for the dated AC1–8 matrix,
+API identities, bounded journals and exact checks. The first **scheduled**
+post-re-cutover monthly backup-drill ran Dec 1 14:00Z (`96e1df1c…`, fail exit 1):
+local checksum/extraction and restic structural check passed, but three offsite
+sample restores differed in metadata or were missing. This is a different failure
+cause from the Oct 26 manual drill's failed restic check/excluded junk and does
+not prove a successful restore/compare. The installed OnFailure unit fired, but
+its journal warned about multiple trigger sources and skipped exit-status
+propagation; cause-bearing alert delivery remains unproven. Restic-dbdumps' Dec 1
+scheduled success now joins a saved offsite snapshot (`3c2f4813`); ifvault's Dec
+1/2 failures are SSH public-key denial before any backup, not historical
+Drive/rclone failure parity. Ledger verification notes for backup-drill,
+milkshake and ifvault remain null pending safe shared-ledger coordination (do
+not mark the failed backup-drill verified). The archived inbox and retired Drive
+sync remain inactive. The missing November ifvault Candybar DST observation,
+future March 2027 live observation, and >1h linked heartbeat/terminal proof
+remain explicitly pending. Focused pytest: 272 passed, 12 skipped; ruff clean.
+No source, daemon, scheduler or live-state edits; no full-suite rerun for this
+docs-only update. Current doctor and independent review belong to the parent.
