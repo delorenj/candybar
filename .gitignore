@@ -25,3 +25,6 @@ sdks/**/target/
 # not a backup copy. The machine-wide *-backup ignore otherwise hides it.
 !deploy/migration/manifests/milkshake-ledger-backup/
 !deploy/migration/manifests/milkshake-ledger-backup/candybar.toml
+
+# Krebs PM runtime state (decisions logs, handbacks, checkpoints)
+/runtime/
