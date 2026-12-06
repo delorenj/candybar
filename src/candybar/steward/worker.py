@@ -140,6 +140,10 @@ ERROR_MAX = 2000
 INVOCATION_CONTEXT = 30
 # The command stream's max_age when it cannot be read (BLOODBANK_COMMANDS: 24 h).
 DEFAULT_COMMAND_MAX_AGE_S = 86_400.0
+# The steward's own staleness bound (bloodbank AD-9, DW-57). The stream keeps commands for a
+# week, so the bound is no longer derived from its max_age: a queued task older than this,
+# or a steward command whose envelope time is older, is failed `expired`, never started.
+COMMAND_MAX_AGE_S = 86_400.0
 # A profile classified as this project by the old ledger mapping (its ledger
 # entry lives in this repo) is re-checked on startup.
 OWN_PROJECT_ID = "candybar"
@@ -377,6 +381,16 @@ class Steward:
             else:
                 await self._retry_later(msg, task_id)
             return
+        age_s = (self._now() - command.time).total_seconds()
+        if age_s > COMMAND_MAX_AGE_S:
+            # AD-9: a queued task whose command outlived the staleness bound is failed, not started.
+            log.warning("steward: task %s command is %ds old (bound %ds); failing it expired",
+                        task_id, int(age_s), int(COMMAND_MAX_AGE_S))
+            if await self._fail(task_id, EXPIRED.format(hours=round(COMMAND_MAX_AGE_S / 3600, 2))):
+                await msg.ack()
+            else:
+                await self._retry_later(msg, task_id)
+            return
         self._active.add(task_id)
         work = asyncio.create_task(self.run(task_id), name=f"candybar-steward-{task_id}")
         keepalive = asyncio.create_task(self._keepalive(msg, task_id, work))
@@ -590,6 +604,9 @@ class Steward:
 
     async def reap(self, *, max_age_s: float = DEFAULT_COMMAND_MAX_AGE_S) -> list[dict[str, str]]:
         """Fail tasks no command will ever finish: every `running` one, and `queued` past max_age."""
+        # The bound is the steward's own, capped by the stream's: a stream that keeps commands
+        # longer (7 d) must not let a 7-day-old queued task run (AD-9).
+        max_age_s = min(max_age_s, COMMAND_MAX_AGE_S)
         cutoff = self._now() - timedelta(seconds=max_age_s)
         async with self._session() as session:
             rows = await list_steward_tasks(session, active=True, limit=STEWARD_TASK_LIST_MAX)

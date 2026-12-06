@@ -437,7 +437,8 @@ def test_backlog_uses_shared_dst_fire_times(
     monkeypatch.setattr(worker_module, "datetime", FrozenDatetime)
     executor, _store, bus, runs, _reads = backlog_ports(schedule_tz=(schedule, zone))
     fire = datetime.fromisoformat(fire_utc)
-    msg = FakeMsg(make_command(tick_id=tick_id_of(fire)).model_dump_json().encode())
+    # Issued just before the frozen clock: this test is about backlog, not the AD-9 bound.
+    msg = FakeMsg(make_command(tick_id=tick_id_of(fire), issued_at=now - timedelta(minutes=1)).model_dump_json().encode())
     run(executor.handle_message(msg))
     assert runs == []
     [fact] = bus.events

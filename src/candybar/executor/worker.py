@@ -38,6 +38,13 @@ of `scheduled`. Thus a burst of commands queued while the executor was
 down runs exactly once, and a just-delayed previous-minute command cannot
 steal the overlap slot from the current minute's fire.
 
+Command staleness (AD-9 in bloodbank, DW-57): an invoke command whose
+envelope `time` is older than COMMAND_MAX_AGE (24 h, the window the
+BLOODBANK_COMMANDS stream used to enforce by itself) is never run, whatever
+its trigger: it is recorded `skipped(reason=expired)` and acked, so a stream
+that keeps commands for a week can never start a week-old job. A lost run
+of an expired command is recorded abandoned, never re-run.
+
 Terminal/invoked event ids are UUIDv5 of `<phase>:<invocation_id>`, so
 JetStream `Nats-Msg-Id` dedupe makes every republication safe. Every
 child-supplied string is scrubbed of NUL and lone surrogates before it is
@@ -99,6 +106,10 @@ SKIP_BACKLOG = "executor_backlog_coalesced"
 # A scheduled command this much older than now is backlog (AD-20: "more than
 # 2 minutes"): it runs only as the latest non-skipped fire, else it is skipped.
 BACKLOG_MAX_AGE = timedelta(minutes=2)
+# The executor's command staleness bound (AD-9, DW-57): an invoke whose envelope
+# time is older than this is recorded `skipped(reason=expired)`, never run.
+SKIP_EXPIRED = "expired"
+COMMAND_MAX_AGE = timedelta(hours=24)
 ABANDONED_MESSAGE = (
     "abandoned: the executor lost this run before recording its result "
     "(killed, OOM, or a failed terminal write); not re-executed"
@@ -249,6 +260,8 @@ class Executor:
         unit_busy: Callable[[str], Awaitable[bool | None]] | None = None,
         fire_context: Callable[[UUID], Awaitable[tuple[str, str] | None]] | None = None,
         skip_set: Callable[[UUID, tzinfo, datetime, datetime], Awaitable[SkipSet]] | None = None,
+        command_max_age: timedelta = COMMAND_MAX_AGE,
+        now: Callable[[], datetime] | None = None,
     ) -> None:
         """`entrypoint` resolves what to run: the bare entrypoint path (a `str`,
         the exec default) or the stored runner dict (Story 7.3), None when the
@@ -261,7 +274,11 @@ class Executor:
         (True while the unit runs, None when unknownable — the command naks).
         `fire_context` and `skip_set` feed the AD-20 backlog check (schedule +
         timezone, and the candybar's SkipSet over a window); without them a
-        stale scheduled command runs as-is (pre-7.11 behaviour)."""
+        stale scheduled command runs as-is (pre-7.11 behaviour).
+        `command_max_age` is the staleness bound (AD-9); `now` the clock it
+        is judged against."""
+        self._command_max_age = command_max_age
+        self._now = now or (lambda: datetime.now(UTC))
         self._on_failure = on_failure
         self._enabled = enabled
         self._unit_busy = unit_busy
@@ -333,6 +350,9 @@ class Executor:
             await msg.nak(delay=1)  # type: ignore[attr-defined]
             return
         if existing is None:
+            if self._expired(envelope):
+                await self._skip(envelope, key, msg, SKIP_EXPIRED)
+                return
             await self._execute(envelope, key, msg, invocation_id=envelope.data.invocation_id)
         elif existing.result is None:
             await self._handle_lost_run(existing, envelope, key, msg)
@@ -355,6 +375,9 @@ class Executor:
             log.exception("retry opt-in read failed for %s; requesting redelivery", key)
             await msg.nak(delay=1)  # type: ignore[attr-defined]
             return
+        if retry and self._expired(envelope):
+            log.warning("lost invocation %s is past the staleness bound; not re-running it", row.id)
+            retry = False
         if retry:
             log.warning("re-running lost invocation %s (%s opted in)", row.id, RETRY_ON_ABANDON_TAG)
             await self._execute(envelope, key, msg, invocation_id=row.id, claimed=True)
@@ -691,6 +714,20 @@ class Executor:
             return
         await msg.ack()  # type: ignore[attr-defined]
         log.info("redelivered %s already recorded as %s; no second execution", row.idempotency_key, row.result)
+
+    def _expired(self, envelope: CandybarInvokeCommand) -> bool:
+        """True when the command's envelope time is past the staleness bound (AD-9)."""
+        age = self._now() - envelope.time
+        if age <= self._command_max_age:
+            return False
+        log.warning(
+            "invoke %s for %s is %ds old, past the %ds staleness bound; recording it expired",
+            envelope.idempotency_key,
+            envelope.data.name,
+            int(age.total_seconds()),
+            int(self._command_max_age.total_seconds()),
+        )
+        return True
 
     async def _backlog_decision(self, envelope: CandybarInvokeCommand) -> str | None:
         """AD-20 backlog ruling for a `scheduled` command.

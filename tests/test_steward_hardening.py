@@ -782,3 +782,45 @@ def test_an_enrich_answer_with_the_wrong_runner_is_corrected_not_repaired(reg: R
     run(make(reg, opencode).handle_message(command_for(task)))
     assert task.status == "succeeded" and len(opencode.prompts) == 1
     assert reg.profiles[cb.id].overview["source"]["runner"] == "hermes"
+
+
+# ---------------------------------------------------------------------------
+# AD-9 / DW-57: the steward's own staleness bound (the stream keeps commands for 7 d).
+
+
+def _aged_command(task: Any, age: timedelta) -> Any:
+    from candybar.events import build_candybar_steward
+    from test_steward import Msg
+
+    data = json.loads(build_candybar_steward(task_id=task.id, candybar_id=task.candybar_id, action=task.action).model_dump_json())
+    data["time"] = (NOW - age).isoformat().replace("+00:00", "Z")
+    return Msg(json.dumps(data).encode())
+
+
+def test_a_steward_command_older_than_the_bound_fails_the_task_expired_not_runs_it(reg: Reg) -> None:
+    cb = reg.candybar()
+    task = reg.task(cb, "enrich")
+    opencode = ScriptedOpenCode(block({"overview": overview()}))
+    msg = _aged_command(task, timedelta(hours=25))
+    run(make(reg, opencode).handle_message(msg))
+    assert msg.acks == ["ack"]
+    assert task.status == "failed" and task.error == EXPIRED.format(hours=24)
+    assert reg.facts() == ["failed"]  # recorded, not dropped silently
+    assert opencode.stopped == [] and not getattr(opencode, "sent", [])
+
+
+def test_a_steward_command_inside_the_bound_still_runs(reg: Reg) -> None:
+    cb = reg.candybar()
+    task = reg.task(cb, "enrich")
+    msg = _aged_command(task, timedelta(hours=23))
+    run(make(reg, ScriptedOpenCode(block({"overview": overview()}))).handle_message(msg))
+    assert msg.acks[-1] == "ack" and task.status == "succeeded"
+
+
+def test_the_reaper_bound_no_longer_follows_a_longer_stream_max_age(reg: Reg) -> None:
+    """With max_age at 7 d the reaper must still expire a 25 h queued task (AD-9)."""
+    cb = reg.candybar()
+    stale = reg.task(cb, "enrich", created_at=NOW - timedelta(hours=25))
+    reaped = run(make(reg, ScriptedOpenCode()).reap(max_age_s=7 * 86400))
+    assert [r["taskId"] for r in reaped] == [str(stale.id)]
+    assert stale.error == EXPIRED.format(hours=24)
