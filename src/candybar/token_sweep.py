@@ -34,6 +34,7 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
@@ -290,11 +291,43 @@ def profile_totals(dbs: dict[str, Path], since: float, until: float) -> dict[str
     return totals
 
 
+# --- gateway ledger -----------------------------------------------------------------------------
+
+
+SHARED_KEY = re.compile(r"^aai:hermes:\d+$")
+SHARED_KEY_SHARE = 0.05
+
+
+def gateway_ledger(days: int, timeout: float = 90) -> dict:
+    """The AutomaticAI gateway's own 7-day ledger by consumer (token name), read-only through `tokies`.
+
+    Requests and output tokens only: the gateway keeps input tokens per account, not per consumer. Any
+    failure (tokies missing, gateway down, slow) degrades to {"error": ...}: the sweep never depends on it.
+    """
+    rng = "7d" if days >= 7 else "24h"
+    try:
+        out = subprocess.run(["tokies", "trends", "--range", rng, "--by", "consumer", "--json"],
+                             capture_output=True, text=True, timeout=timeout, check=True).stdout
+        data = json.loads(out)["data"]
+        consumers = sorted(data.get("consumers") or [], key=lambda c: -(c.get("requests") or 0))
+        total = sum(c.get("requests") or 0 for c in consumers) or 1
+        return {"range": rng, "truncated": bool(data.get("truncated")),
+                "consumers": [{"name": c["name"], "requests": c.get("requests") or 0,
+                               "output_tokens": c.get("output_tokens") or 0,
+                               "errors": (c.get("outcomes") or {}).get("error", 0),
+                               "share": round((c.get("requests") or 0) / total, 3),
+                               "cost_usd": round(c.get("upstream_cost_usd") or 0, 2)} for c in consumers[:15]],
+                "accounts": [{"account": a["account"], "tokens": a.get("tokens") or 0, "share": a.get("share")}
+                             for a in (data.get("token_share") or [])[:8]]}
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+        return {"error": f"{type(exc).__name__}: {str(exc)[:120]}"}
+
+
 # --- the sweep ----------------------------------------------------------------------------------
 
 
 def sweep(base: str = DEFAULT_BASE, home: Path = Path.home() / ".hermes", days: int = 7, now: float | None = None,
-          rows: list[dict] | None = None) -> dict:
+          rows: list[dict] | None = None, gateway: dict | None = None) -> dict:
     now = time.time() if now is None else now
     since, prior = now - days * 86400, now - 2 * days * 86400
     dbs = profile_dbs(home)
@@ -313,12 +346,18 @@ def sweep(base: str = DEFAULT_BASE, home: Path = Path.home() / ".hermes", days: 
     total = sum(by_source.values())
     candybar_tokens = sum(r["tokens"] for r in cb_rows)
     findings = findings_for(triggers, cb_rows, lint_findings, surges)
+    gateway = gateway if gateway is not None else gateway_ledger(days)
+    for c in gateway.get("consumers", []):
+        if SHARED_KEY.match(c["name"]) and c["share"] >= SHARED_KEY_SHARE:
+            findings.append({"rule": "shared-gateway-key", "subject": c["name"], "severity": "info",
+                             "detail": f"one key carries {int(c['share'] * 100)}% of gateway requests ({c['requests']}): "
+                                       "profiles sharing it cannot be told apart (FLUME-133)"})
     return {"generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "window_days": days,
             "totals": {"hermes_tokens": total, "by_source": dict(sorted(by_source.items(), key=lambda kv: -kv[1])),
                        "candybar_reported_tokens": candybar_tokens,
                        "candybar_share": round(candybar_tokens / total, 3) if total else 0,
                        "profiles": len(dbs), "prior_week_tokens": sum(prior_tot.values())},
-            "triggers": triggers[:60], "candybars": cb_rows, "findings": findings, "surges": surges,
+            "gateway": gateway, "triggers": triggers[:60], "candybars": cb_rows, "findings": findings, "surges": surges,
             "class_counts": {c: sum(t["class"] == c for t in triggers) + sum(r["class"] == c for r in cb_rows)
                              for c in ("gated-OK", "ungated-wasteful", "useful-but-heavy")}}
 
@@ -365,6 +404,15 @@ def render(report: dict, previous: dict | None) -> str:
         lines.append(f"| {r['name']}{'' if r['enabled'] else ' (paused)'} | {r['class']} | {r['kind']} | `{r['schedule']}` | "
                      f"{r['runs']} | {r['token_runs']} | {m(r['tokens'])} | {m(r['tokens_per_day'])} | "
                      f"{m(r['tokens_per_wake'])} | {r['why']} |")
+    gw = report.get("gateway") or {}
+    lines += ["", f"## Gateway ledger by consumer ({gw.get('range', '?')}; requests and output tokens only)", ""]
+    if gw.get("consumers"):
+        lines += ["| consumer | requests | share | output tokens | errors | cost USD |", "|---|---|---|---|---|---|"]
+        for c in gw["consumers"][:12]:
+            lines.append(f"| {c['name']} | {c['requests']} | {c['share'] * 100:.0f}% | {m(c['output_tokens'])} | {c['errors']} | {c['cost_usd']} |")
+        lines += ["", "Tokens by account: " + ", ".join(f"{a['account']} {m(a['tokens'])} ({(a['share'] or 0) * 100:.0f}%)" for a in gw.get("accounts", []))]
+    else:
+        lines.append(f"Unavailable: {gw.get('error', 'no data')}.")
     lines += ["", "Classes: " + ", ".join(f"{k} {v}" for k, v in report["class_counts"].items()) + ". "
               "Tokens are input + cache + output as Hermes records them (Candybar rows: what the run reported). "
               "Generated by `python -m candybar.token_sweep` (Candybar `token-waste-sweep`, weekly); no LLM ran.", ""]

@@ -53,7 +53,7 @@ def test_idle_sessions_and_repeated_outputs_are_waste(tmp_path):
     for i in range(3):  # real work
         sessions.append({"source": "oneshot", "tokens": 100_000, "at": NOW - (i + 1) * 7200, "calls": 9, "tools": 6, "out": f"fixed {i}"})
     make_profile(tmp_path, "peter", sessions)
-    report = sweep.sweep(base="unused", home=tmp_path, days=7, now=NOW, rows=[])
+    report = sweep.sweep(base="unused", home=tmp_path, days=7, now=NOW, rows=[], gateway={})
     by = {t["trigger"]: t for t in report["triggers"]}
     assert by["cron:peter:Report"]["class"] == "ungated-wasteful"
     assert "near-identical" in by["cron:peter:Report"]["why"]
@@ -67,7 +67,7 @@ def test_idle_sessions_and_repeated_outputs_are_waste(tmp_path):
 def test_heavy_but_real_work_is_useful_not_wasteful(tmp_path):
     sessions = [{"source": "subagent", "tokens": 20_000_000, "at": NOW - i * 3600, "calls": 80, "tools": 60} for i in range(4)]
     make_profile(tmp_path, "pm", sessions)
-    report = sweep.sweep(base="unused", home=tmp_path, days=7, now=NOW, rows=[])
+    report = sweep.sweep(base="unused", home=tmp_path, days=7, now=NOW, rows=[], gateway={})
     (trigger,) = report["triggers"]
     assert trigger["class"] == "useful-but-heavy"
     assert trigger["tokens_per_active_session"] == 20_000_000
@@ -79,7 +79,7 @@ def test_heavy_triage_and_surge_are_flagged(tmp_path):
     prior = [{"source": "oneshot", "tokens": 10_000_000, "at": NOW - 10 * 86400}]
     now_work = [{"source": "oneshot", "tokens": 80_000_000, "at": NOW - 3600}]
     make_profile(tmp_path, "pm", triage + prior + now_work)
-    report = sweep.sweep(base="unused", home=tmp_path, days=7, now=NOW, rows=[])
+    report = sweep.sweep(base="unused", home=tmp_path, days=7, now=NOW, rows=[], gateway={})
     rules = {(f["rule"], f["subject"]) for f in report["findings"]}
     assert ("heavy-triage", "bloodbank:pm:triage") in rules
     assert ("weekly-surge", "pm") in rules
@@ -122,7 +122,7 @@ def findings_for(table, lint_findings):
 def test_report_is_written_and_diffed_against_the_previous_one(tmp_path):
     home = tmp_path / "home"
     make_profile(home, "pm", [{"source": "subagent", "tokens": 90_000_000, "at": NOW - 3600}])
-    report = sweep.sweep(base="unused", home=home, days=7, now=NOW, rows=[])
+    report = sweep.sweep(base="unused", home=home, days=7, now=NOW, rows=[], gateway={})
     out = tmp_path / "out"
     latest = sweep.write_report(report, out)
     assert latest == out / "latest.md" and (out / "latest.json").exists()
@@ -136,3 +136,15 @@ def test_unreadable_state_db_is_skipped(tmp_path):
     (tmp_path / "profiles" / "broken").mkdir(parents=True)
     (tmp_path / "profiles" / "broken" / "state.db").write_text("not a database")
     assert sweep.read_sessions(tmp_path / "profiles" / "broken" / "state.db", 0, time.time()) == []
+
+
+def test_a_shared_gateway_key_is_flagged_and_a_dead_gateway_degrades(tmp_path):
+    make_profile(tmp_path, "pm", [{"source": "oneshot", "tokens": 1000, "at": NOW - 3600}])
+    gateway = {"range": "7d", "accounts": [], "consumers": [
+        {"name": "aai:hermes:1791829149839882962", "requests": 900, "output_tokens": 5, "errors": 0, "share": 0.45, "cost_usd": 0},
+        {"name": "aai:hermes-penny", "requests": 100, "output_tokens": 5, "errors": 0, "share": 0.05, "cost_usd": 0}]}
+    report = sweep.sweep(base="unused", home=tmp_path, days=7, now=NOW, rows=[], gateway=gateway)
+    assert ("shared-gateway-key", "aai:hermes:1791829149839882962") in {(f["rule"], f["subject"]) for f in report["findings"]}
+    assert "aai:hermes-penny" not in str([f for f in report["findings"] if f["rule"] == "shared-gateway-key"])
+    down = sweep.sweep(base="unused", home=tmp_path, days=7, now=NOW, rows=[], gateway={"error": "OSError: no tokies"})
+    assert "Unavailable: OSError: no tokies" in sweep.render(down, None)
