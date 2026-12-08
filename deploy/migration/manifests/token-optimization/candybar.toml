@@ -3,11 +3,14 @@
 # production efficiency change, only when today's report manifest from
 # token-usage-report (05:53) exists and is <2h old. Must stay after
 # token-usage-report. Rollback: ledger entry hermes:peter-griffin:3684c5aa8eac.
+# 2026-12-08 T1 token-waste sweep: daily -> weekly (Mon). Each daily pass cost 0.5-0.9M tokens (1.4M/day for the
+# pair, ~10M/week) and a week of outputs repeated the same unchanged blocker with 'no production changes or
+# measured savings'. The weekly deterministic token-waste-sweep candybar now ranks spend for 0 tokens.
 [candybar]
 name = "token-optimization"
 description = "Daily token optimization and verification (was hermes peter-griffin:3684c5aa8eac); gates on token-usage-report manifest"
 tags = ["migrated", "hermes-agent", "wave-7-17"]
-schedule = "23 6 * * *"
+schedule = "23 6 * * 1"
 timezone = "America/New_York"
 
 [candybar.runner]

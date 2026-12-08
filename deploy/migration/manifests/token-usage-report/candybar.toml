@@ -4,11 +4,14 @@
 # daily-token-ops/<date>/. The optimization candybar (token-optimization,
 # 06:23) gates on this report's manifest <2h old — the 30-minute gap is
 # preserved. Rollback: ledger entry hermes:peter-griffin:b240575fae0c.
+# 2026-12-08 T1 token-waste sweep: daily -> weekly (Mon). Each daily pass cost 0.5-0.9M tokens (1.4M/day for the
+# pair, ~10M/week) and a week of outputs repeated the same unchanged blocker with 'no production changes or
+# measured savings'. The weekly deterministic token-waste-sweep candybar now ranks spend for 0 tokens.
 [candybar]
 name = "token-usage-report"
 description = "Daily system token usage and anomaly report (was hermes peter-griffin:b240575fae0c); telegram:7564050286"
 tags = ["migrated", "hermes-agent", "wave-7-17"]
-schedule = "53 5 * * *"
+schedule = "53 5 * * 1"
 timezone = "America/New_York"
 
 [candybar.runner]
