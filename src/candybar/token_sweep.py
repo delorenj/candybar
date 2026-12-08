@@ -340,6 +340,7 @@ def sweep(base: str = DEFAULT_BASE, home: Path = Path.home() / ".hermes", days: 
               for p, n in now_tot.items()
               if n >= SURGE_MIN and n >= SURGE_FACTOR * max(prior_tot.get(p, 0), 1)]
     cb_rows, lint_findings, _ = candybar_rows(base, home, days, rows)
+    short = sorted(x["tokens"] // x["calls"] for sessions in by_profile.values() for x in sessions if 1 <= x["calls"] <= 2)
     by_source: dict[str, int] = defaultdict(int)
     for t in triggers:
         by_source[t["source"]] += t["tokens"]
@@ -356,7 +357,8 @@ def sweep(base: str = DEFAULT_BASE, home: Path = Path.home() / ".hermes", days: 
             "totals": {"hermes_tokens": total, "by_source": dict(sorted(by_source.items(), key=lambda kv: -kv[1])),
                        "candybar_reported_tokens": candybar_tokens,
                        "candybar_share": round(candybar_tokens / total, 3) if total else 0,
-                       "profiles": len(dbs), "prior_week_tokens": sum(prior_tot.values())},
+                       "profiles": len(dbs), "prior_week_tokens": sum(prior_tot.values()),
+                       "fixed_preamble_median": short[len(short) // 2] if short else None},
             "gateway": gateway, "triggers": triggers[:60], "candybars": cb_rows, "findings": findings, "surges": surges,
             "class_counts": {c: sum(t["class"] == c for t in triggers) + sum(r["class"] == c for r in cb_rows)
                              for c in ("gated-OK", "ungated-wasteful", "useful-but-heavy")}}
@@ -377,7 +379,8 @@ def render(report: dict, previous: dict | None) -> str:
              f"Window {report['window_days']} days, {t['profiles']} profiles. Hermes sessions spent **{m(t['hermes_tokens'])}** "
              f"tokens (prior week {m(t['prior_week_tokens'])}). Candybar-reported tokens are {m(t['candybar_reported_tokens'])} "
              f"({t['candybar_share'] * 100:.1f}%): the rest is work no clock owns.", "",
-             "By source: " + ", ".join(f"{k} {m(v)}" for k, v in t["by_source"].items()) + ".", ""]
+             "By source: " + ", ".join(f"{k} {m(v)}" for k, v in t["by_source"].items()) + ". "
+             f"Median tokens per call of 1-2 call sessions (the fixed prompt + tool-schema preamble): {m(t.get('fixed_preamble_median'))}.", ""]
     if previous:
         old = {(f["rule"], f["subject"]) for f in previous.get("findings", [])}
         new = {(f["rule"], f["subject"]) for f in report["findings"]}
