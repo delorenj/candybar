@@ -55,3 +55,11 @@ def _cost_store_without_a_database(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(app_module, "list_costs", list_costs)
     monkeypatch.setattr(app_module, "get_cost", get_cost)
     monkeypatch.setattr(app_module, "refresh_costs", refresh_costs)
+
+
+@pytest.fixture(autouse=True)
+def _cwd_outside_the_checkout(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The checkout carries its own .candybars/ desk, so `candybar ls` run from the repo root is
+    # project-scoped and hides the fake registry rows the CLI tests list. Run every test from an
+    # empty directory; tests that need the repo pass absolute paths.
+    monkeypatch.chdir(tmp_path_factory.mktemp("cwd"))
