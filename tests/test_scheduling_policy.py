@@ -35,7 +35,15 @@ def test_rogue_timer_and_registered_service_timer_still_fail():
     assert policy.audit(data, {})["status"] == "pass"  # retired timer
 
 
-def test_rolled_back_native_clock_exact_exception_only():
+def test_rolled_back_native_clock_exact_exception_only(tmp_path, monkeypatch):
+    from candybar.migration.ledger import Ledger, load_ledger, save_ledger
+
+    entry = load_ledger(policy.CANONICAL_LEDGER).entry("systemd:newapi-allowances")
+    entry.status = "rolled-back"
+    entry.disable_pending = False
+    path = tmp_path / "ledger.yaml"
+    save_ledger(path, Ledger(jobs=[entry]))
+    monkeypatch.setattr(policy, "CANONICAL_LEDGER", path)
     data = empty()
     data["sources"]["systemd-user"]["rows"] = [timer("newapi-allowances.timer")]
     data["sources"]["registry"]["rows"] = [{"id": "01a1793a-d2a0-7070-b267-4f6d3e41a3b5", "enabled": False,

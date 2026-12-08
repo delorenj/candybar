@@ -3996,7 +3996,7 @@ jobs:
   wave: CAND-50
   candybar:
     name: crank-watchdog
-    description: LLM-free crank attendance, host saturation and pane-burn watchdog with transition-only Telegram delivery
+    description: 'LLM-free crank watchdog: v2 session cranks (stalled, pane burn), host saturation, legacy tab attendance; local evidence, no operator transport'
     tags:
     - ops
     - crank
@@ -4013,12 +4013,9 @@ jobs:
       - candybar.transition_exec
       - --state-file
       - /home/delorenj/.local/state/zcrank/watchdog.json
-      - --profile
-      - 33god-pm
-      - --target
-      - telegram:7564050286
+      - --local-only
       - --
-      - /home/delorenj/.hermes/profiles/33god-pm/scripts/crank-watchdog.sh
+      - /home/delorenj/.agents/tools/jev-clairic/hermes/crank-watchdog.sh
       workdir: /home/delorenj/code/33GOD/candybar
       env: {}
       timeout_s: 180
@@ -4032,12 +4029,14 @@ jobs:
   deviations:
   - Interval phase changes to UTC quarter-hours; cadence remains 15 minutes.
   - 'Operator directive supersedes original exclusion: AD-22 Candybar self-watchdog remains independent.'
-  - Direct exec transaction stages detector state until confirmed Telegram delivery; failed notifier preserves prior state.
+  - Direct exec transaction originally staged detector state until confirmed Telegram delivery; failed notifier preserved prior state.
+  - '352f845de87ff811d510685dc834ae1a247694d9 superseded operator transport with local-only evidence; historical route was 33god-pm telegram:7564050286. Do not restore sends from the old snapshot.'
+  - '6ae66b9a98487e14cdddfad29932c0f4098948fe switched to the owning jev-clairic detector checkout; detector behavior and review are outside CAND-50.'
   native_failing: false
   source_of_truth:
     repo: delorenj/candybar
     path: deploy/migration/manifests/crank-watchdog/candybar.toml
-    commit: 406e9034d2df1a0265a3fa65f5c303872198dd52
+    commit: 6ae66b9a98487e14cdddfad29932c0f4098948fe
   disable:
   - hermes -p 33god-pm cron pause 061c4dbedc1c
   - hermes -p 33god-pm cron edit 061c4dbedc1c --scheduler external
@@ -4065,6 +4064,10 @@ jobs:
     action: verify
     outcome: ok
     detail: invocation 80dfbf16-87da-5c68-8400-b378caf3d7f1 (scheduled) success exit=0 runtime=9667ms memory=186404864B cpu=0.4741
+  - at: '2026-11-29T03:45:03.777730Z'
+    action: read-only-reconcile
+    outcome: ok
+    detail: 'CAND-50 current API/manifest direct exec local-only at */15 UTC matches this reconciled definition; scheduled invocation 6ed4840b-857a-57b3-b2a4-ab8f5d3f4f37 tick:29932065 success exit=0 tokens=0, last-run receipt matches and local report error=null. Legacy 061c4dbedc1c remains disabled, paused and external. Original readiness/cutover/verification retained above; no live mutation, send or forced run. Live AC1 Telegram wording conflicts with the later committed local-only boundary; parent must reconcile, not restore transport.'
 - id: systemd:loopback-pins.timer
   wave: CAND-50
   candybar:
