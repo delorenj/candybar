@@ -892,6 +892,20 @@ uv run candybar doctor --repo .                  # repo gate: new .timer files f
 uv run candybar doctor --repo . --live --json    # read-only host audit
 ```
 
+```bash
+uv run candybar doctor --passes                  # advisory: ungated LLM passes, memory-receipt prompts
+```
+
+`doctor --passes` is advisory and never changes the exit code. It lists enabled
+candybars that start an agent on every fire (an exec row whose argv is itself
+`hermes`/`flume ... chat`, `claude -p` or `codex exec`, or a `hermes` runner whose
+job has no `monitor_script`) so an unchanged snapshot can skip them for 0 tokens
+(`interval-driver` skill; the gate itself is the exec row, as in `crank-attention`
+and Penny's `penny-watch`). It also flags query and prompt files (the `--query-file`
+of an exec row, a Hermes job prompt, and every `~/.agents/workforce/*/queries` and
+`campaign` file) that tell an agent to keep a routine pass receipt in memory or
+Hindsight. Digests firing four times a day or less are `INFO`; anything busier is `WARN`. Nothing is disabled.
+
 `doctor` enforces the single-clock rule. The live audit reads the registry,
 every Hermes profile job store, user and system systemd timers, and user and
 `/etc` crontabs, and reports native recurring clocks that are not Candybars.

@@ -185,6 +185,7 @@ cmd doctor help="Find clocks bypassing Candybar. Read-only; exit 0 clean, 1 bypa
     flag --write-inventory help="Save sanitized live inventory." {
         arg <WRITE_INVENTORY>
     }
+    flag --passes help="Advisory: LLM candybars with no monitor gate, and prompts that tell agents to keep routine receipts in memory. Never changes the exit code." negate=--no-passes
     flag --json
 }
 cmd profile help="A candybar's steward profile: overview, project and latest evaluation." {
