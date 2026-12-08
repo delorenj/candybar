@@ -22,7 +22,7 @@ def install(app: typer.Typer) -> None:
         policy_file: Annotated[Path, typer.Option("--policy", help="Exact exceptions with owner/reason.")] = DEFAULT_POLICY,
         n8n_export: Annotated[Path | None, typer.Option(help="Optional read-only n8n workflow export JSON.")] = None,
         write_inventory: Annotated[Path | None, typer.Option(help="Save sanitized live inventory.")] = None,
-        passes: Annotated[bool, typer.Option(help="Advisory: LLM candybars with no monitor gate, and prompts that tell agents to keep routine receipts in memory. Never changes the exit code.")] = False,
+        passes: Annotated[bool, typer.Option(help="Advisory: LLM candybars with no monitor gate, fat toolsets, unmetered agent rows, and prompts that tell agents to keep routine receipts in memory. Never changes the exit code.")] = False,
         json_output: Annotated[bool, typer.Option("--json")] = False,
     ) -> None:
         """Find clocks bypassing Candybar. Read-only; exit 0 clean, 1 bypass, 2 unknown."""
@@ -46,8 +46,10 @@ def install(app: typer.Typer) -> None:
         if passes:
             base = os.environ.get("CANDYBAR_API_URL", "http://127.0.0.1:8700")
             try:
-                advisory = agent_pass_lint.lint(agent_pass_lint.collect_rows(base), Path.home() / ".hermes",
-                                                agent_pass_lint.workforce_query_files(Path.home() / ".agents/workforce"))
+                pass_rows = agent_pass_lint.collect_rows(base)
+                advisory = agent_pass_lint.lint(pass_rows, Path.home() / ".hermes",
+                                                agent_pass_lint.workforce_query_files(Path.home() / ".agents/workforce"),
+                                                agent_pass_lint.collect_usage(base, pass_rows))
             except (OSError, ValueError, TypeError, KeyError):
                 advisory = {"status": "unknown", "findings": [], "error": "registry unreadable"}
         status = "unknown" if any(r["status"] == "unknown" for r in reports.values()) else "fail" if any(r["status"] == "fail" for r in reports.values()) else "pass"

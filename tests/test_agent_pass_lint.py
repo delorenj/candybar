@@ -68,3 +68,24 @@ def test_doctor_passes_is_advisory_only(monkeypatch):
     assert "ungated-llm-pass: x" in result.output
     as_json = CliRunner().invoke(app, ["doctor", "--passes", "--json"])
     assert json.loads(as_json.output)["passes"]["summary"]["ungated-llm-pass"] == 1
+
+
+def test_fat_toolset_and_unmetered_rules(tmp_path):
+    jobs = tmp_path / "profiles" / "p" / "cron"
+    jobs.mkdir(parents=True)
+    (jobs / "jobs.json").write_text(json.dumps({"jobs": [
+        {"id": "fat", "monitor_script": "m.sh", "prompt": "go"},
+        {"id": "web", "monitor_script": "m.sh", "enabled_toolsets": ["terminal", "web"], "prompt": "go"},
+        {"id": "lean", "monitor_script": "m.sh", "enabled_toolsets": ["terminal", "no_mcp"], "prompt": "go"},
+        {"id": "script", "no_agent": True, "prompt": ""}]}))
+    rows = [{"name": n, "enabled": True, "schedule": "0 9 * * *", "runner": {"kind": "hermes", "profile": "p", "job_id": j}}
+            for n, j in (("fat", "fat"), ("web", "web"), ("lean", "lean"), ("script", "script"))]
+    rows.append({"name": "blind", "enabled": True, "schedule": "0 9 * * *", "runner": {"kind": "exec", "argv": ["flume", "launch", "p", "--", "chat"]}})
+    rows.append({"name": "metered", "enabled": True, "schedule": "0 9 * * *", "runner": {"kind": "exec", "argv": ["flume", "launch", "p", "--", "chat"]}})
+    usage = {"blind": {"runs": 5, "token_runs": 0, "max_runtime_s": 240}, "metered": {"runs": 5, "token_runs": 5, "max_runtime_s": 240}}
+    report = lint.lint(rows, tmp_path, usage=usage)
+    flagged = {(f["rule"], f["candybar"]) for f in report["findings"]}
+    assert ("fat-toolset", "fat") in flagged and ("fat-toolset", "web") in flagged
+    assert ("fat-toolset", "lean") not in flagged and ("fat-toolset", "script") not in flagged
+    assert ("unmetered-llm-pass", "blind") in flagged and ("unmetered-llm-pass", "metered") not in flagged
+    assert lint.lint(rows, tmp_path)["summary"]["unmetered-llm-pass"] == 0  # no history, no verdict

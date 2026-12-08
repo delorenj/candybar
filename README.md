@@ -893,7 +893,7 @@ uv run candybar doctor --repo . --live --json    # read-only host audit
 ```
 
 ```bash
-uv run candybar doctor --passes                  # advisory: ungated LLM passes, memory-receipt prompts
+uv run candybar doctor --passes                  # advisory: ungated passes, fat toolsets, unmetered rows, memory receipts
 ```
 
 `doctor --passes` is advisory and never changes the exit code. It lists enabled
@@ -905,6 +905,18 @@ and Penny's `penny-watch`). It also flags query and prompt files (the `--query-f
 of an exec row, a Hermes job prompt, and every `~/.agents/workforce/*/queries` and
 `campaign` file) that tell an agent to keep a routine pass receipt in memory or
 Hindsight. Digests firing four times a day or less are `INFO`; anything busier is `WARN`. Nothing is disabled.
+
+`doctor --passes` also reports `fat-toolset` (a Hermes agent job on the default toolsets or without
+`no_mcp`, so every call resends every tool schema) and `unmetered-llm-pass` (an exec row that runs an agent
+for 30s or more but never reports `metrics.token_spend`).
+
+The weekly `token-waste-sweep` candybar (`.candybars/token-waste-sweep/`, `python -m candybar.token_sweep`,
+no LLM) is the recurring version: it ranks token spend per trigger from every profile's `state.db` plus Candybar
+run history, classes each `gated-OK`, `ungated-wasteful` or `useful-but-heavy`, flags hot gates, idle passes,
+near-identical repeated outputs and heavy triage, and writes
+`~/code/DeLoDocs/Reports/token-sweep/latest.md` (and `latest.json`, `YYYY-MM-DD.md`). Candybar-reported tokens
+were only 1% of Hermes spend on 2026-12-08: the rest is bloodbank-triggered PM sessions and their subagents,
+which no clock owns, so the sweep reads `state.db` too.
 
 `doctor` enforces the single-clock rule. The live audit reads the registry,
 every Hermes profile job store, user and system systemd timers, and user and

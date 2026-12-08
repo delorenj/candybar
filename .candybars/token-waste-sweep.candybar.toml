@@ -1,0 +1,12 @@
+[candybar]
+name = "token-waste-sweep"
+description = "Weekly deterministic ranking of token spend per trigger (Hermes state.db + Candybar runs); flags ungated, hot-gate, idle and repeating passes. No LLM. Report: ~/code/DeLoDocs/Reports/token-sweep/latest.md"
+tags = ["observability", "tokens", "sweep"]
+schedule = "10 7 * * 1"
+timezone = "America/New_York"
+enabled = false
+
+[candybar.runner]
+kind = "exec"
+argv = ["/home/delorenj/code/33GOD/candybar/.venv/bin/python", "-m", "candybar.token_sweep"]
+timeout_s = 300
