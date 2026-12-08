@@ -171,6 +171,21 @@ The executor starts a candybar as an `exec` argv or a `systemd` unit (README,
   first start of a unit (one `daemon-reload`, which does not touch running units).
 
 Neither is something to edit by hand; the runner restores both if they drift.
+The host runner's disposable regression:
+
+```bash
+CANDYBAR_TEST_RUNNER_FIXTURE=1 uv run pytest -q tests/test_runner_systemd_fixture.py
+```
+
+It installs uniquely named transient user units, uses a separate holder, and
+removes only its own units/drop-ins in `finally`.
+Do not set `CANDYBAR_TEST_SYSTEMD=1` on an operator host for this check: the
+older live suite uses the production holder. The fixture's unheld oneshot is a
+negative control for the systemd 257 accounting-GC behavior; its held jobs test
+preserved `EnvironmentFile`, `NoNewPrivileges`, `TimeoutStartSec` and native
+`OnFailure=` without sending a notification. It tests the current checkout, not
+the deployed executor. A first install or repaired drop-in needs a reload;
+unchanged starts rewrite only the invocation env file (no per-run reload).
 Retiring a migrated unit's timer leaves its drop-in and holder line in place
 (harmless). The canaries `deploy-smoke-exec` and `deploy-smoke-systemd` are the
 live proof of both kinds after a redeploy (`candybar run <id>`; no side effects; manifests in `deploy/smoke/`, registered with `candybar register`).
