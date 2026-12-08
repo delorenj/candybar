@@ -48,6 +48,8 @@ def test_idle_sessions_and_repeated_outputs_are_waste(tmp_path):
                          "out": f"Blocker unchanged for {300 + i} hours; no measured savings; owner must repair ({i})"})
     for i in range(20):  # an oneshot pass that wakes, looks and does nothing
         sessions.append({"source": "oneshot", "tokens": 100_000, "at": NOW - (i + 1) * 3600, "calls": 1, "tools": 0, "out": "[SILENT]"})
+    for i in range(4):  # a tool-less one-call answer is not idle for a oneshot: the answer is the work
+        sessions.append({"source": "oneshot", "tokens": 100_000, "at": NOW - (i + 1) * 5000, "calls": 1, "tools": 0, "out": f"continue {i}"})
     for i in range(3):  # real work
         sessions.append({"source": "oneshot", "tokens": 100_000, "at": NOW - (i + 1) * 7200, "calls": 9, "tools": 6, "out": f"fixed {i}"})
     make_profile(tmp_path, "peter", sessions)
@@ -55,7 +57,7 @@ def test_idle_sessions_and_repeated_outputs_are_waste(tmp_path):
     by = {t["trigger"]: t for t in report["triggers"]}
     assert by["cron:peter:Report"]["class"] == "ungated-wasteful"
     assert "near-identical" in by["cron:peter:Report"]["why"]
-    assert by["oneshot:peter"]["idle_sessions"] == 20
+    assert by["oneshot:peter"]["idle_sessions"] == 20  # the 4 "continue" answers are not idle
     assert by["oneshot:peter"]["class"] == "ungated-wasteful"
     rules = {(f["rule"], f["subject"]) for f in report["findings"]}
     assert ("repeated-output", "cron:peter:Report") in rules

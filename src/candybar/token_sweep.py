@@ -129,7 +129,9 @@ def is_idle(session: dict) -> bool:
     last = session.get("last_assistant") or ""
     if IDLE_PHRASES.match(last):
         return True
-    return session["tools"] == 0 and session["calls"] <= 1
+    # A one-call, tool-less answer is idle only for a clocked pass (cron). For a oneshot or bloodbank
+    # session the answer itself is the work (a crank officer's "continue" is typed by the driver).
+    return session["source"] == "cron" and session["tools"] == 0 and session["calls"] <= 1
 
 
 def repeated_share(sessions: list[dict]) -> tuple[int, int]:
