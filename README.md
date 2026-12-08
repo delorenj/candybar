@@ -350,7 +350,10 @@ timeout_s = 3600                       # default; bounds the wait (the client is
   - a trigger that finds the job already running **joins** that attempt instead
     of starting another: never two concurrent attempts of one job.
   The executor finds the CLI as `hermes` on its `PATH` (`~/.local/bin/hermes`
-  in the unit), or as `CANDYBAR_HERMES`.
+  in the unit), or as `CANDYBAR_HERMES`. Before any fleet cutover verify the
+  **running** gateway has the external-pin code; a source checkout alone is not
+  proof. A new pin may need a coordinated batched restart, never restart merely
+  to exercise this runner.
   Build an LLM pass as an interval driver (`interval-driver` skill): a
   `monitor_script` snapshot gate makes an unchanged board cost 0 tokens, and a
   roadmap brief keeps a real pass near 70k tokens instead of ~1M.

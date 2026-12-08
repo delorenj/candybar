@@ -75,7 +75,10 @@ def parse_result_line(stdout: str) -> ResultFile | None:
             return None
         if not isinstance(doc, dict):
             return None
-        ok = doc.get("status") == "completed"
+        status = doc.get("status")
+        if not isinstance(status, str) or status not in {"completed", "failed", "unknown"}:
+            return None
+        ok = status == "completed"
         error = doc.get("error")
         message = None
         if not ok:

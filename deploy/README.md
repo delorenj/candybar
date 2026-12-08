@@ -192,12 +192,21 @@ live proof of both kinds after a redeploy (`candybar run <id>`; no side effects;
 
 ### The hermes runner on the host (Story 7.4, AD-19)
 
-The `hermes` runner shells out to `hermes -p <profile> cron run <job_id> --wait`,
-found as `hermes` on the executor unit's `PATH` (`~/.local/bin/hermes`) or as
-`CANDYBAR_HERMES`. Nothing else is installed for it. The Hermes job must be
-pinned `scheduler: external`, and that pin only takes effect in the gateway after
-the batched `hermes-gateway-restart` of wave 7.17, so no Hermes job is cut over
-before then. `deploy/smoke/hermes/` is the live canary (README there).
+The `hermes` runner invokes `hermes -p <profile> cron run <job_id> --wait
+--timeout <seconds>` on the host, via `PATH` or `CANDYBAR_HERMES`. Its stdout's
+final `cron-run-result` line refines exit-code failure with the attempt error
+and input + output token count; without a usable line the process outcome wins.
+Hermes is requested to wait up to the timeout (default 3600s), but current
+Hermes does **not** enforce it while the inline trigger is still running;
+its deadline is checked only after the trigger returns (CAND-36 upstream
+blocker). Independently, the Candybar executor kills the CLI after the
+requested timeout plus 60s and records the process failure, not a Hermes
+`cron-run-result` timeout. Verify the running gateway has the external-pin
+code before any fleet cutover. The historical wave 7.17 restart is not an
+instruction to restart it for this verification. `deploy/smoke/hermes/` is a
+transport-only no-agent canary, not proof of agent-mode delivery or monitor
+gates. For no-agent migration, use an `exec` runner directly with an
+`on_failure` argv to preserve `failure_deliver` (README, "Runner kinds").
 
 ## Host steward (steward-contract.md section 4)
 
