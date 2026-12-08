@@ -103,3 +103,85 @@ context: []
 - `systemctl --user list-timers | grep -cE 'forever-ago-vault|restic-vault|backup-drill|restic-dbdumps|milkshake-ledger|ifvault|inbox-cleanup'` -- 0 (timers retired)
 - `crontab -l | grep -c sync-vault-to-drive` -- 0
 - `curl -s http://127.0.0.1:8700/candybars` -- 8 new enabled candybars with timezone America/New_York
+
+## Reconciliation — 2026-11-29 (CAND-41, revised)
+
+Full evidence in `deploy/migration/evidence/wave-3-2026-11-29.md`; raw
+readbacks in the candybar-pm profile cache (not committed). AC numbering
+follows the live ticket: AC1 reconcile, AC2 cadence+next-fire, AC3
+single-clock, AC4 safeguards, AC5 Drive retirement, AC6 terminal+effect,
+AC7 DST+long-runner, AC8 checks+review.
+
+- **AC1/AC2 registry+manifest parity confirmed.** Six active entries enabled;
+  `delodocs-inbox-cleanup` is `enabled: false, archived: true` (paused after
+  pre-existing payload failures — latest scheduled invocation
+  2026-11-04T02:10:00Z fail exit 2, missing payload script; NOT an ongoing
+  failure stream); `sync-vault-to-drive` disabled (retired). Manifests match
+  schedule/tz/runner; historical verify receipts resolve; per-job next fires
+  recorded in the evidence file. Milkshake/ifvault ledger verification-note
+  coordination with other wave owners is pending; the shared ledger was not
+  edited.
+- **AC3/AC5 single-clock retirement + Drive decommission confirmed.** All 7
+  payload timers not-found or disabled, no wants links, no crontab line,
+  retired sync-vault paths absent; owning sources carry do-not-re-enable
+  headers and their commits are ancestors of live `origin/main` (verified via
+  `git ls-remote`). Registry alias/disable flags unchanged; no live action.
+- **AC4 safeguards confirmed** for DeLoContainers, intelliforia
+  (`install-nightly.sh` never enables the timer), zshyzsh, skillex
+  drive-sync doc.
+- **AC6 current receipts confirmed** for forever-ago-vault (success
+  11-29T08:00Z + payload tarball), restic-vault (success 11-28T09:30Z +
+  snapshot 67d773d8), milkshake-ledger-backup (success 11-29T07:30Z + sqlite
+  copy + success stamp), ifvault-nightly (success 11-29T06:40Z, invocation
+  `77e0ad71-f9db-5695-8544-e2c781400b5c`, joined to installed ExecStart
+  `~/.local/bin/ifvault-backup` and bounded unit journal 06:39–06:42Z:
+  snapshot/pull/integrity ok/boot test ok/restic bda6fd44/offsite push;
+  on-disk effect `~/backups/ifvault/20261129T064004Z/db.sqlite3`), and
+  restic-dbdumps (success 11-28, 3 h 13 m, single start).
+- **AC7 DST**: fall-back 2026-11-01 once-only receipts exist for
+  forever-ago-vault/restic-vault but do NOT cover ifvault: its re-cutover
+  landed 2026-11-01 ~18:51Z after the repeated hour and the 05:30–07:30Z
+  journals contain zero ifvault lines — live ifvault repeated-hour Candybar
+  evidence is MISSING. `tests/test_wave3_dst.py` pins both transition
+  instants at tick level; `tests/test_wave3_executor.py` adds executor replay
+  coverage (production `command_for` identity → real `Executor.handle_message`
+  → one claim, one runner start, one terminal row; redelivery hits the durable
+  terminal row; in-memory store — not Postgres durability proof). Neither is a
+  live observation; March 2027 spring-forward stays PENDING.
+- **AC7 long runner**: the 3 h 13 m restic-dbdumps run has a terminal success
+  but the executor journal logs no in_progress lines; linked heartbeat+
+  terminal evidence is MISSING pending bus-level capture on a future long run.
+- **Open gates**: backup-drill first scheduled receipt 2026-12-01T14:00Z;
+  failure-cause parity for OnFailure alerts unproven (no live test alerts per
+  scope); ifvault fix-provenance open; delodocs-inbox-cleanup pre-existing
+  payload failure (owner DeLoDocs) kept visible; doctor (parent-run) exit 2
+  unknown — repo pass, two vendor-ish `update-notifier-*.timer` violations,
+  one ownerless external Hermes execution, no remote/n8n/other-user audit.
+  Waves 1–2 board snapshots: Wave 1 still reconciling, Wave 2 needs-input —
+  linked references, not claimed accepted foundations.
+- **Checks**: focused pytest exit 0 (217 passed, 11 skipped); ruff exit 0;
+  `git diff --check` base..HEAD clean; full worker suite 2337 passed /
+  7 failed / 81 skipped with the same 7 failures reproduced on a git archive
+  of the exact base (pre-existing, live-host dependent).
+
+## Read-only follow-up — 2026-12-02 (CAND-41)
+
+See `deploy/migration/evidence/wave-3-2026-12-02.md` for the dated AC1–8 matrix,
+API identities, bounded journals and exact checks. The first **scheduled**
+post-re-cutover monthly backup-drill ran Dec 1 14:00Z (`96e1df1c…`, fail exit 1):
+local checksum/extraction and restic structural check passed, but three offsite
+sample restores differed in metadata or were missing. This is a different failure
+cause from the Oct 26 manual drill's failed restic check/excluded junk and does
+not prove a successful restore/compare. The installed OnFailure unit fired, but
+its journal warned about multiple trigger sources and skipped exit-status
+propagation; cause-bearing alert delivery remains unproven. Restic-dbdumps' Dec 1
+scheduled success now joins a saved offsite snapshot (`3c2f4813`); ifvault's Dec
+1/2 failures are SSH public-key denial before any backup, not historical
+Drive/rclone failure parity. Ledger verification notes for backup-drill,
+milkshake and ifvault remain null pending safe shared-ledger coordination (do
+not mark the failed backup-drill verified). The archived inbox and retired Drive
+sync remain inactive. The missing November ifvault Candybar DST observation,
+future March 2027 live observation, and >1h linked heartbeat/terminal proof
+remain explicitly pending. Focused pytest: 272 passed, 12 skipped; ruff clean.
+No source, daemon, scheduler or live-state edits; no full-suite rerun for this
+docs-only update. Current doctor and independent review belong to the parent.

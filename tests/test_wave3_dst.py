@@ -1,9 +1,11 @@
 """Wave 3 (Story 7.9) DST proof: the two migrated jobs that straddle a
 transition keep their wall-clock cadence through it.
 
-Simulated-clock executor test: instead of trusting one `fire_times` window,
+Tick-match coverage only: instead of trusting one `fire_times` window,
 walk EVERY dispatcher tick minute across the transition with `matches_tick`
-(exactly what the dispatcher does per tick) and collect the ticks that fire.
+and collect the ticks that fire. This does not execute a command or produce
+a terminal receipt; isolated dispatch-to-terminal coverage lives separately
+in `test_wave3_executor.py`. Neither suite is a live DST observation.
 
 - ifvault-nightly   `40 1 * * *` America/New_York: 01:40 falls in the
   2026-11-01 repeated hour (both 01:40 EDT and 01:40 EST exist). Vixie
