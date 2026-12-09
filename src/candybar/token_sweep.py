@@ -42,8 +42,8 @@ from pathlib import Path
 
 from candybar import agent_pass_lint as lint
 # One collector library: the weekly sweep and the daily token-cost report share these helpers.
-from candybar.token_collect import (TITLE_STAMP, bloodbank_kind, gateway_ledger,  # noqa: F401 (re-exported)
-                                   profile_dbs, tokens_expr)
+from candybar.token_collect import (FIRST_USER_CHARS, TITLE_STAMP, bloodbank_kind,  # noqa: F401 (re-exported)
+                                   gateway_ledger, profile_dbs, tokens_expr)
 
 DEFAULT_OUT = Path.home() / "code/DeLoDocs/Reports/token-sweep"
 DEFAULT_BASE = "http://127.0.0.1:8700"
@@ -85,7 +85,7 @@ def read_sessions(db: Path, since: float, until: float) -> list[dict]:
         rows = con.execute(
             f"""select s.id, s.source, {tokens_expr()}, coalesce(s.api_call_count,0), coalesce(s.tool_call_count,0),
                        s.started_at, s.title,
-                       (select substr(content,1,200) from messages m where m.session_id=s.id and m.role='user'
+                       (select substr(content,1,{FIRST_USER_CHARS}) from messages m where m.session_id=s.id and m.role='user'
                           order by m.id limit 1),
                        (select substr(content,1,400) from messages m where m.session_id=s.id and m.role='assistant'
                           and content is not null and content != '' order by m.id desc limit 1)

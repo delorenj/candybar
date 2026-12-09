@@ -65,6 +65,14 @@ def test_ticket_and_workflow_extraction():
     assert tc.workflow("bloodbank", "Krebs has just dispatched it to you") == "dispatch"
     assert tc.workflow("bloodbank", "a fresh thread on purpose") == "dispatch"
     assert tc.workflow("bloodbank", "something else") == "bloodbank-other"
+    # a long title pushes the dispatch phrase past 200 characters (HEYMA-18, 2026-12-08)
+    long = 'HEYMA-18 — "' + "x" * 260 + '" is on the heyma board and Krebs has just dispatched it to you: go'
+    assert tc.workflow("bloodbank", long) == "dispatch" and tc.ticket_ref(long) == "HEYMA-18"
+    assert tc.workflow("bloodbank", "no ticket " + "x" * 260 + " has just dispatched it to you") == "bloodbank-other"
+    # a digit-led Plane identifier is still a ticket
+    assert tc.ticket_ref("Triage the ticket that just entered Todo on the 33god board: 33GOD-95 — x") == "33GOD-95"
+    assert tc.ticket_ref('33GOD-167 — "lean triage" is on the 33god board') == "33GOD-167"
+    assert tc.ticket_ref("2026-12 — not a ticket") is None
     assert tc.workflow("oneshot", "You are the crank attention officer") == "crank"
     assert tc.workflow("oneshot", "weekly pass") == "oneshot-pass"
     assert tc.workflow("cron", "") == "scheduled"
@@ -167,6 +175,12 @@ def test_size_of_prefers_labels_then_points():
     assert td.size_of({"point": "L"}) == "L"
     assert td.size_of({"point": 3}) == "pt 3"
     assert td.size_of({"estimate_point": "uuid"}) == "sized (unmapped)"
+    # px show --json once px estimate has set a size (pilot 6f0ec3f)
+    assert td.size_of({"estimate_point": "uuid", "size": "M",
+                       "estimate": {"point": "uuid", "value": "M", "status": "set"}}) == "M"
+    assert td.size_of({"estimate_point": "uuid", "size": None,
+                       "estimate": {"point": "uuid", "value": "xl", "status": "set"}}) == "XL"
+    assert td.size_of({"size": None, "estimate": {"point": None, "value": None, "status": "unset"}}) == "unsized"
     assert td.size_of({}) == "unsized"
 
 

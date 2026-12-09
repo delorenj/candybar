@@ -109,6 +109,12 @@ SIZE_LABELS = ("XS", "S", "M", "L", "XL", "XXL")
 
 
 def size_of(ticket: dict) -> str:
+    # px show --json (pilot 6f0ec3f, the TRIAGE track's px estimate): ticket.size and ticket.estimate.value
+    # carry the t-shirt size; estimate_point is then the point's id, never the size itself.
+    est = ticket.get("estimate") if isinstance(ticket.get("estimate"), dict) else {}
+    for value in (ticket.get("size"), est.get("value")):
+        if value not in (None, "") and str(value).strip().upper() in SIZE_LABELS:
+            return str(value).strip().upper()
     for name in ticket.get("label_names") or []:
         low = str(name).lower()
         for prefix in ("size:", "size/", "tshirt:", "t-shirt:", "estimate:"):

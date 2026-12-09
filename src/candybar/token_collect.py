@@ -63,9 +63,14 @@ WORKFLOW_LABEL = {
     "unlinked-subagent": "Subagents, parent not found",
     "other": "Other sources",
 }
-TICKET = re.compile(r"\b([A-Z][A-Z0-9]{1,11}-\d{1,6})\b")
-TRIAGE_HEAD = re.compile(r"^Triage the ticket that just entered \S+ on the \S+ board: ([A-Z][A-Z0-9]{1,11}-\d{1,6})")
-DISPATCH_HEAD = re.compile(r"^([A-Z][A-Z0-9]{1,11}-\d{1,6}) [—-]")
+# A Plane project identifier may start with a digit (33GOD-167); it needs at least one letter.
+_KEY = r"(?=[A-Z0-9]*[A-Z])[A-Z0-9]{2,12}-\d{1,6}"
+TICKET = re.compile(rf"\b({_KEY})\b")
+TRIAGE_HEAD = re.compile(rf"^Triage the ticket that just entered \S+ on the \S+ board: ({_KEY})")
+DISPATCH_HEAD = re.compile(rf"^({_KEY}) [—-]")
+# The dispatch phrase follows the ticket's full title, so it can sit well past 200 characters
+# (seen at 288 on 2026-12-08: HEYMA-18). FIRST_USER_CHARS is how much of the first message is read.
+FIRST_USER_CHARS = 1000
 CRANK = re.compile(r"crank (attention )?officer", re.I)
 TITLE_STAMP = re.compile(r"\s*·\s*\w{3} \d{2} \d{2}:\d{2}\s*$")
 
@@ -154,6 +159,9 @@ def bloodbank_kind(first_user: str) -> str:
     if head.startswith("Triage the ticket"):
         return "triage"
     if "has just dispatched it to you" in head or "Krebs has just dispatched" in head:
+        return "dispatch"
+    # A long ticket title pushes the phrase past 200 characters; then only a ticket-anchored message counts.
+    if DISPATCH_HEAD.match(head) and "has just dispatched it to you" in (first_user or "")[:FIRST_USER_CHARS]:
         return "dispatch"
     if "fresh thread on purpose" in head:
         return "fresh-thread-retry"
@@ -267,8 +275,8 @@ def _profile_pass(profile, db, lo, hi, ordered, starts, out) -> None:
         first: dict[str, str] = {}
         for rid in {root[s] for s in cands}:
             if sessions[rid][1] in {"bloodbank", "oneshot", "subagent"}:
-                row = con.execute("select substr(content,1,300) from messages where session_id=? and role='user' "
-                                  "order by id limit 1", (rid,)).fetchone()
+                row = con.execute("select substr(content,1,?) from messages where session_id=? and role='user' "
+                                  "order by id limit 1", (FIRST_USER_CHARS, rid)).fetchone()
                 first[rid] = (row[0] if row else "") or ""
         stamps: dict[str, list[float]] = defaultdict(list)
         for i in range(0, len(cands), 400):

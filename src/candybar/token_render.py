@@ -356,7 +356,8 @@ def synthesis(s: dict) -> dict:
     anomalies = [a["detail"] for a in s["analysis"]["anomalies"] if a["rule"] != "ungated-pass"]
     ungated = [a["subject"] for a in s["analysis"]["anomalies"] if a["rule"] == "ungated-pass"]
     if ungated:
-        anomalies.append(f"{len(ungated)} enabled agent pass(es) have no gate: {', '.join(ungated[:8])}.")
+        more = f" and {len(ungated) - 8} more" if len(ungated) > 8 else ""
+        anomalies.append(f"{len(ungated)} enabled agent pass(es) have no gate: {', '.join(ungated[:8])}{more}.")
     watch = [w for w in s.get("watch", []) if w["status"] != "resolved"]
     resolved = [w for w in s.get("watch", []) if w["status"] == "resolved" and w.get("resolved_on") == s["date"]]
     return {"trend": lines, "anomalies": anomalies, "watch": watch, "resolved": resolved,
