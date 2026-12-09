@@ -41,6 +41,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from candybar import agent_pass_lint as lint
+from candybar.triage_weekly import weekly_triage
 # One collector library: the weekly sweep and the daily token-cost report share these helpers.
 from candybar.token_collect import (FIRST_USER_CHARS, SIZED_TRIAGE_HEAD, SIZES, TITLE_STAMP,  # noqa: F401 (re-exported)
                                    Window, bloodbank_kind, gateway_ledger, profile_dbs, tokens_expr, triage_receipts)
@@ -164,27 +165,29 @@ def classify_trigger(row: dict) -> tuple[str, str]:
 # --- candybar -----------------------------------------------------------------------------------
 
 
-def row_usage(base: str, row: dict, since: datetime) -> dict | None:
+def row_usage(base: str, row: dict, since: datetime, until: datetime | None = None) -> dict | None:
     from candybar import scheduling_policy as policy
     try:
         runs = policy.request(base, f"/candybars/{row['id']}/invocations?limit=500").get("invocations", [])
     except OSError:
         return None
-    runs = [r for r in runs if datetime.fromisoformat(r["startedAt"]) >= since]
+    runs = [r for r in runs if datetime.fromisoformat(r["startedAt"]) >= since
+            and (until is None or datetime.fromisoformat(r["startedAt"]) < until)]
     tokens = [r.get("tokenSpend") or 0 for r in runs]
     return {"runs": len(runs), "token_runs": sum(t > 0 for t in tokens), "tokens": sum(tokens),
             "max_run_tokens": max(tokens, default=0),
             "max_runtime_s": max((r.get("runtimeMs") or 0 for r in runs), default=0) / 1000}
 
 
-def candybar_rows(base: str, home: Path, days: int, rows: list[dict] | None = None) -> tuple[list[dict], list[dict], dict]:
+def candybar_rows(base: str, home: Path, days: int, rows: list[dict] | None = None,
+                  until: datetime | None = None) -> tuple[list[dict], list[dict], dict]:
     rows = lint.collect_rows(base) if rows is None else rows
-    since = datetime.now(timezone.utc) - timedelta(days=days)
+    since = (until or datetime.now(timezone.utc)) - timedelta(days=days)
     usage, table = {}, []
     report_lint = None
     for row in rows:
         runner = row.get("runner") or {}
-        use = row_usage(base, row, since) if row.get("id") else None
+        use = (row_usage(base, row, since, until) if until is not None else row_usage(base, row, since)) if row.get("id") else None
         if use is None:
             continue
         agentic = (runner.get("kind") == "hermes" and not _hermes_no_agent(home, runner)) \
@@ -281,6 +284,8 @@ SHARED_KEY_SHARE = 0.05
 
 def sweep(base: str = DEFAULT_BASE, home: Path = Path.home() / ".hermes", days: int = 7, now: float | None = None,
           rows: list[dict] | None = None, gateway: dict | None = None) -> dict:
+    if days <= 0:
+        raise ValueError("--days must be positive")
     now = time.time() if now is None else now
     since, prior = now - days * 86400, now - 2 * days * 86400
     dbs = profile_dbs(home)
@@ -292,7 +297,7 @@ def sweep(base: str = DEFAULT_BASE, home: Path = Path.home() / ".hermes", days: 
     surges = [{"profile": p, "tokens": n, "prior": prior_tot.get(p, 0), "factor": round(n / max(prior_tot.get(p, 0), 1), 1)}
               for p, n in now_tot.items()
               if n >= SURGE_MIN and n >= SURGE_FACTOR * max(prior_tot.get(p, 0), 1)]
-    cb_rows, lint_findings, _ = candybar_rows(base, home, days, rows)
+    cb_rows, lint_findings, _ = candybar_rows(base, home, days, rows, datetime.fromtimestamp(now, timezone.utc))
     short = sorted(x["tokens"] // x["calls"] for sessions in by_profile.values() for x in sessions if 1 <= x["calls"] <= 2)
     by_source: dict[str, int] = defaultdict(int)
     for t in triggers:
@@ -300,6 +305,7 @@ def sweep(base: str = DEFAULT_BASE, home: Path = Path.home() / ".hermes", days: 
     total = sum(by_source.values())
     candybar_tokens = sum(r["tokens"] for r in cb_rows)
     findings = findings_for(triggers, cb_rows, lint_findings, surges)
+    # Gateway trends are a separate rolling snapshot, not a pinned-window ledger.
     gateway = gateway if gateway is not None else gateway_ledger(days)
     for c in gateway.get("consumers", []):
         if SHARED_KEY.match(c["name"]) and c["share"] >= SHARED_KEY_SHARE:
@@ -311,7 +317,11 @@ def sweep(base: str = DEFAULT_BASE, home: Path = Path.home() / ".hermes", days: 
         if v["over_budget"]:
             findings.append({"rule": "triage-over-budget", "subject": f"sized-triage:{size}", "severity": "warn",
                              "detail": f"{v['over_budget']} of {v['runs']} {size} triage run(s) hit the {m(v['budget'])} budget"})
-    return {"generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "window_days": days,
+    triage = weekly_triage(home, since, now)
+    return {"generated": datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "window_days": days,
+            "window": {"start": datetime.fromtimestamp(since, timezone.utc).isoformat(),
+                       "end": datetime.fromtimestamp(now, timezone.utc).isoformat(), "timezone": "UTC", "bounds": "[start,end)"},
+            "triage_weekly": triage,
             "sized_triage": sized,
             "totals": {"hermes_tokens": total, "by_source": dict(sorted(by_source.items(), key=lambda kv: -kv[1])),
                        "candybar_reported_tokens": candybar_tokens,
@@ -388,8 +398,20 @@ def render(report: dict, previous: dict | None) -> str:
         lines.append(f"| {r['name']}{'' if r['enabled'] else ' (paused)'} | {r['class']} | {r['kind']} | `{r['schedule']}` | "
                      f"{r['runs']} | {r['token_runs']} | {m(r['tokens'])} | {m(r['tokens_per_day'])} | "
                      f"{m(r['tokens_per_wake'])} | {r['why']} |")
+    tw = report.get("triage_weekly") or {}
+    win = report.get("window") or {}
+    lines += ["", "## Weekly triage (deduplicated input-side tokens)", "",
+              f"UTC window [{win.get('start')}, {win.get('end')}); {tw.get('runs', 0)} observed runs, "
+              f"{tw.get('measured_runs', 0)} with input usage, {tw.get('unknown_runs', 0)} unknown. "
+              f"Measured input tokens {m(tw.get('input_tokens'))}; mean per measured run {m(tw.get('mean_input_tokens'))}.",
+              "", "| contribution | runs | measured | unknown | input tokens | mean per measured run |",
+              "|---|---|---|---|---|---|"]
+    for name, v in [("sized (subset)", tw.get("sized") or {})] + list((tw.get("by_source") or {}).items()):
+        lines.append(f"| {name} | {v.get('runs', 0)} | {v.get('measured_runs', 0)} | {v.get('unknown_runs', 0)} | "
+                     f"{m(v.get('input_tokens'))} | {m(v.get('mean_input_tokens'))} |")
+    lines += ["", "Sized and source rows overlap. Missing usage is excluded, not zero; runtime retry coverage is unknown."]
     st = report.get("sized_triage") or {}
-    lines += ["", "## Sized triage runs (krebs triage runner receipts; input + cache + output)", ""]
+    lines += ["", "## Sized triage runs (legacy receipt episodes; input + cache + output; not additive)", ""]
     if st.get("by_size"):
         lines += ["| size | runs | tickets | tokens | mean | p90 | max | over budget | over 1M | failed |",
                   "|---|---|---|---|---|---|---|---|---|---|"]
@@ -410,7 +432,8 @@ def render(report: dict, previous: dict | None) -> str:
     else:
         lines.append(f"Unavailable: {gw.get('error', 'no data')}.")
     lines += ["", "Classes: " + ", ".join(f"{k} {v}" for k, v in report["class_counts"].items()) + ". "
-              "Tokens are input + cache + output as Hermes records them (Candybar rows: what the run reported). "
+              "Fleet Hermes tokens are input + cache-read + cache-write (output excluded); Candybar rows and "
+              "receipt episode totals use different units and overlap; never add them. "
               "Generated by `python -m candybar.token_sweep` (Candybar `token-waste-sweep`, weekly); no LLM ran.", ""]
     return "\n".join(lines)
 
@@ -446,6 +469,7 @@ def write_result(ok: bool, message: str) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="candybar.token_sweep", description=__doc__.splitlines()[0])
     ap.add_argument("--days", type=int, default=7)
+    ap.add_argument("--until", help="exclusive ISO 8601 end instant with timezone, e.g. 2026-12-09T00:00:00Z")
     ap.add_argument("--out-dir", type=Path, default=DEFAULT_OUT)
     ap.add_argument("--base", default=os.environ.get("CANDYBAR_API_URL", DEFAULT_BASE))
     ap.add_argument("--hermes-home", type=Path, default=Path.home() / ".hermes")
@@ -453,7 +477,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
     try:
-        report = sweep(args.base, args.hermes_home, args.days)
+        end = datetime.fromisoformat(args.until.replace("Z", "+00:00")) if args.until else None
+        if end is not None and end.utcoffset() is None:
+            raise ValueError("--until requires a timezone offset")
+        report = sweep(args.base, args.hermes_home, args.days, now=end.timestamp() if end else None)
     except (OSError, ValueError, KeyError) as exc:
         write_result(False, f"sweep failed: {exc}")
         print(f"sweep failed: {exc}", file=sys.stderr)

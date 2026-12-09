@@ -921,6 +921,46 @@ near-identical repeated outputs and heavy triage, and writes
 were only 1% of Hermes spend on 2026-12-08: the rest is bloodbank-triggered PM sessions and their subagents,
 which no clock owns, so the sweep reads `state.db` too.
 
+### Weekly triage accounting (33GOD-177 / CAND-63)
+
+REPORT/token-sweep owns this reconciliation; Krebs owns production of receipts,
+not reporting. CAND-63's `token_collect.triage_receipts` remains unchanged for
+its daily consumers. The weekly adapter is `candybar.triage_weekly.weekly_triage`;
+its `triage_weekly` output is the canonical deduplicated triage view, while
+`sized_triage` is the earlier, overlapping receipt-episode diagnostic and may
+coerce missing usage to zero. Do not use that legacy diagnostic for accounting.
+
+The default window is the trailing seven 24-hour days, UTC, `[start,end)`;
+`python -m candybar.token_sweep --until 2026-12-09T00:00:00Z --no-write --json`
+pins the exclusive end. Receipts use their episode timestamp, sessions their
+start timestamp; a matched receipt owns attribution even across the boundary.
+Live gateway trends and registry definitions are current snapshots, not replayed
+historical data, so fixed-window repeatability requires unchanged inputs.
+
+Count individual model runs, not ticket keys or receipt episodes: escalation runs
+and distinct retry nonces remain separate. Join receipt versions by explicit
+`(profile, session_id)` or `(profile, nonce)` including transitive links; with
+neither, only identical receipt/run payloads deduplicate. A receipt with input
+usage wins over its session, then one with a total; ties use the canonical payload
+hash, not input order. If receipt usage is absent, a linked session supplies the
+input-side value; otherwise retain the run as unknown. Unmatched triage sessions
+are included. Receipt files missing, malformed rows and unreadable session DBs
+are reported in coverage. Runs absent from both sources cannot be counted, and
+runtime retries remain unknown (33GOD-175 is not assumed landed).
+
+The common metric is observed input + cache-read + cache-write. A missing input
+or cache component in a session, or missing receipt `input_side`, is unknown,
+not zero. Totals sum measured runs only and are null when none are measured;
+means divide by measured runs, not all observed runs. Receipt values may include
+auxiliary/child usage, whereas session fallback may not: these are observed
+estimates, not complete billing or retry accounting. The sized contribution is
+a subset; source breakdowns partition the aggregate and must not be added to the
+subset. The preexisting fleet input-only totals, Candybar self-reports, gateway
+output-only data and legacy receipt input+output totals overlap and are not
+additive. Daily CAND-63 facts use a separate request-time report-day attribution;
+the shared identity boundary here is the explicit receipt/session identifiers,
+not a change to that daily calculation.
+
 `doctor` enforces the single-clock rule. The live audit reads the registry,
 every Hermes profile job store, user and system systemd timers, and user and
 `/etc` crontabs, and reports native recurring clocks that are not Candybars.
