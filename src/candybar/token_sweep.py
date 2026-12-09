@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import itertools
 import json
 import os
 import re
@@ -37,17 +38,29 @@ import sys
 import tempfile
 import time
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone  # noqa: F401 (compatibility re-export)
 from pathlib import Path
 
 from candybar import agent_pass_lint as lint
-from candybar.triage_weekly import weekly_triage
+
 # One collector library: the weekly sweep and the daily token-cost report share these helpers.
-from candybar.token_collect import (FIRST_USER_CHARS, SIZED_TRIAGE_HEAD, SIZES, TITLE_STAMP,  # noqa: F401 (re-exported)
-                                   Window, bloodbank_kind, gateway_ledger, profile_dbs, tokens_expr, triage_receipts)
+from candybar.token_collect import (
+    FIRST_USER_CHARS,
+    SIZED_TRIAGE_HEAD,
+    SIZES,
+    TITLE_STAMP,
+    Window,
+    bloodbank_kind,
+    gateway_ledger,
+    profile_dbs,
+    tokens_expr,
+    triage_receipts,
+)
+from candybar.triage_weekly import weekly_triage
 
 DEFAULT_OUT = Path.home() / "code/DeLoDocs/Reports/token-sweep"
 DEFAULT_BASE = "http://127.0.0.1:8700"
+DEFAULT_HOME = Path.home() / ".hermes"
 
 HEAVY_ROW_PER_DAY = 300_000       # a candybar row at or above this is "heavy"
 HEAVY_TRIGGER_PER_WEEK = 50_000_000
@@ -61,7 +74,7 @@ REPEAT_MIN_WEEK = 700_000
 TRIAGE_AVG = 1_000_000
 SURGE_FACTOR = 2.0
 SURGE_MIN = 50_000_000
-IDLE_PHRASES = re.compile(r"^\W*(\[silent\]|silent|nothing (new|to do|changed)|no (change|changes|new)|quiet|ok\W*$)", re.I)
+IDLE_PHRASES = re.compile(r"^\W*(\[silent\]|silent|nothing (new|to do|changed)|no (change|changes|new)|quiet|ok\W*$)", re.IGNORECASE)
 DIGITS = re.compile(r"\d+")
 
 
@@ -118,7 +131,7 @@ def repeated_share(sessions: list[dict]) -> tuple[int, int]:
     """(consecutive pairs whose final output barely changed, pairs). Digits are ignored."""
     ordered = sorted((s for s in sessions if s.get("last_assistant")), key=lambda s: s["started"])
     norm = [DIGITS.sub("#", s["last_assistant"].lower())[:400] for s in ordered]
-    same = sum(difflib.SequenceMatcher(None, a, b).ratio() >= REPEAT_RATIO for a, b in zip(norm, norm[1:]))
+    same = sum(difflib.SequenceMatcher(None, a, b).ratio() >= REPEAT_RATIO for a, b in itertools.pairwise(norm))
     return same, max(len(norm) - 1, 0)
 
 
@@ -182,7 +195,7 @@ def row_usage(base: str, row: dict, since: datetime, until: datetime | None = No
 def candybar_rows(base: str, home: Path, days: int, rows: list[dict] | None = None,
                   until: datetime | None = None) -> tuple[list[dict], list[dict], dict]:
     rows = lint.collect_rows(base) if rows is None else rows
-    since = (until or datetime.now(timezone.utc)) - timedelta(days=days)
+    since = (until or datetime.now(UTC)) - timedelta(days=days)
     usage, table = {}, []
     report_lint = None
     for row in rows:
@@ -282,7 +295,7 @@ SHARED_KEY_SHARE = 0.05
 # --- the sweep ----------------------------------------------------------------------------------
 
 
-def sweep(base: str = DEFAULT_BASE, home: Path = Path.home() / ".hermes", days: int = 7, now: float | None = None,
+def sweep(base: str = DEFAULT_BASE, home: Path = DEFAULT_HOME, days: int = 7, now: float | None = None,
           rows: list[dict] | None = None, gateway: dict | None = None) -> dict:
     if days <= 0:
         raise ValueError("--days must be positive")
@@ -297,7 +310,7 @@ def sweep(base: str = DEFAULT_BASE, home: Path = Path.home() / ".hermes", days: 
     surges = [{"profile": p, "tokens": n, "prior": prior_tot.get(p, 0), "factor": round(n / max(prior_tot.get(p, 0), 1), 1)}
               for p, n in now_tot.items()
               if n >= SURGE_MIN and n >= SURGE_FACTOR * max(prior_tot.get(p, 0), 1)]
-    cb_rows, lint_findings, _ = candybar_rows(base, home, days, rows, datetime.fromtimestamp(now, timezone.utc))
+    cb_rows, lint_findings, _ = candybar_rows(base, home, days, rows, datetime.fromtimestamp(now, UTC))
     short = sorted(x["tokens"] // x["calls"] for sessions in by_profile.values() for x in sessions if 1 <= x["calls"] <= 2)
     by_source: dict[str, int] = defaultdict(int)
     for t in triggers:
@@ -327,9 +340,9 @@ def sweep(base: str = DEFAULT_BASE, home: Path = Path.home() / ".hermes", days: 
         if v["over_budget"]:
             findings.append({"rule": "triage-over-budget", "subject": f"sized-triage:{size}", "severity": "warn",
                              "detail": f"{v['over_budget']} of {v['runs']} {size} triage run(s) hit the {m(v['budget'])} budget"})
-    return {"generated": datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "window_days": days,
-            "window": {"start": datetime.fromtimestamp(since, timezone.utc).isoformat(),
-                       "end": datetime.fromtimestamp(now, timezone.utc).isoformat(), "timezone": "UTC", "bounds": "[start,end)"},
+    return {"generated": datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "window_days": days,
+            "window": {"start": datetime.fromtimestamp(since, UTC).isoformat(),
+                       "end": datetime.fromtimestamp(now, UTC).isoformat(), "timezone": "UTC", "bounds": "[start,end)"},
             "triage_weekly": triage,
             "sized_triage": sized,
             "totals": {"hermes_tokens": total, "by_source": dict(sorted(by_source.items(), key=lambda kv: -kv[1])),
@@ -376,16 +389,16 @@ def m(n: int | None) -> str:
 def render(report: dict, previous: dict | None) -> str:
     t = report["totals"]
     lines = [f"# Fleet token-waste sweep, {report['generated'][:10]}", "",
-             f"Window {report['window_days']} days, {t['profiles']} profiles. Hermes sessions spent **{m(t['hermes_tokens'])}** "
+             (f"Window {report['window_days']} days, {t['profiles']} profiles. Hermes sessions spent **{m(t['hermes_tokens'])}** "
              f"tokens (prior week {m(t['prior_week_tokens'])}). Candybar-reported tokens are {m(t['candybar_reported_tokens'])} "
-             f"({t['candybar_share'] * 100:.1f}%): the rest is work no clock owns.", "",
+             f"({t['candybar_share'] * 100:.1f}%): the rest is work no clock owns."), "",
              "By source: " + ", ".join(f"{k} {m(v)}" for k, v in t["by_source"].items()) + ". "
              f"Median tokens per call of 1-2 call sessions (the fixed prompt + tool-schema preamble): {m(t.get('fixed_preamble_median'))}.", ""]
     if previous:
         old = {(f["rule"], f["subject"]) for f in previous.get("findings", [])}
         new = {(f["rule"], f["subject"]) for f in report["findings"]}
-        lines += [f"Since the last sweep ({previous.get('generated', '?')[:10]}): {len(new - old)} new finding(s), "
-                  f"{len(old - new)} resolved.", ""]
+        lines += [(f"Since the last sweep ({previous.get('generated', '?')[:10]}): {len(new - old)} new finding(s), "
+                  f"{len(old - new)} resolved."), ""]
     lines += ["## Findings", ""]
     order = {"warn": 0, "info": 1}
     if report["findings"]:
@@ -410,9 +423,9 @@ def render(report: dict, previous: dict | None) -> str:
     tw = report.get("triage_weekly") or {}
     win = report.get("window") or {}
     lines += ["", "## Weekly triage (deduplicated input-side tokens)", "",
-              f"UTC window [{win.get('start')}, {win.get('end')}); {tw.get('runs', 0)} observed runs, "
+              (f"UTC window [{win.get('start')}, {win.get('end')}); {tw.get('runs', 0)} observed runs, "
               f"{tw.get('measured_runs', 0)} with input usage, {tw.get('unknown_runs', 0)} unknown. "
-              f"Measured input tokens {m(tw.get('input_tokens'))}; mean per measured run {m(tw.get('mean_input_tokens'))}.",
+              f"Measured input tokens {m(tw.get('input_tokens'))}; mean per measured run {m(tw.get('mean_input_tokens'))}."),
               "", "| contribution | runs | measured | unknown | input tokens | mean per measured run |",
               "|---|---|---|---|---|---|"]
     for name, v in [("sized (subset)", tw.get("sized") or {})] + list((tw.get("by_source") or {}).items()):
@@ -420,13 +433,13 @@ def render(report: dict, previous: dict | None) -> str:
                      f"{m(v.get('input_tokens'))} | {m(v.get('mean_input_tokens'))} |")
     cov = tw.get('coverage') or {}
     rc = cov.get('receipts') or {}
-    lines += ["", f"Source coverage: receipts {'available' if rc.get('available') else 'unavailable: ' + str(rc.get('reason') or 'unknown')}; "
+    lines += ["", (f"Source coverage: receipts {'available' if rc.get('available') else 'unavailable: ' + str(rc.get('reason') or 'unknown')}; "
               f"invalid lines {rc.get('invalid_lines', 0)}, invalid receipt shapes {rc.get('invalid_shape_records', 0)}, "
               f"invalid usage records {rc.get('invalid_usage_records', 0)}, "
               f"preflight-only records {rc.get('preflight_records', 0)}. "
               f"Conflicting usage groups {cov.get('conflicting_usage_versions', 0)}, timestamp groups {cov.get('conflicting_timestamps', 0)}, "
               f"ambiguous nonces {cov.get('ambiguous_nonces', 0)}, unresolved identity groups "
-              f"{cov.get('unresolved_identity_groups', 0)} (excluded from runs)."]
+              f"{cov.get('unresolved_identity_groups', 0)} (excluded from runs).")]
     if cov.get('session_errors'):
         lines.append('Session databases unavailable: ' + '; '.join(cov['session_errors']))
     lines += ["", "Sized and source rows overlap. Missing usage is excluded, not zero; runtime retry coverage is unknown."]
@@ -497,7 +510,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
     try:
-        end = datetime.fromisoformat(args.until.replace("Z", "+00:00")) if args.until else None
+        end = datetime.fromisoformat(args.until) if args.until else None
         if end is not None and end.utcoffset() is None:
             raise ValueError("--until requires a timezone offset")
         report = sweep(args.base, args.hermes_home, args.days, now=end.timestamp() if end else None)
