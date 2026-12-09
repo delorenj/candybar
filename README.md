@@ -941,10 +941,14 @@ Count individual model runs, not ticket keys or receipt episodes: escalation run
 and distinct retry nonces remain separate. Join receipt versions by explicit
 `(profile, session_id)` or unambiguous `(profile, nonce)` including transitive links;
 a nonce attached to multiple sessions is ambiguous and does not merge them.
-A nonce-only receipt with multiple candidate sessions (or malformed identity fields)
-is excluded from definite run counts and reported as an unresolved identity group;
-known distinct sessions remain counted. This makes counts a lower bound when
-identity cannot be resolved.
+A receipt with a missing, null, empty or whitespace-only profile is always
+unresolved, even when its session or nonce is unique among observed profiles:
+identifiers are profile-scoped and uniqueness cannot be established from partial
+sources. It is excluded from definite runs, whether it overlaps a session or is
+a potentially distinct receipt-only run. A nonce-only receipt with multiple
+candidate sessions (or malformed identity fields) is also unresolved. These
+are reported as unresolved identity groups; known distinct sessions remain
+counted. This makes counts a lower bound when identity cannot be resolved.
 With neither identifier, only identical receipt/run payloads deduplicate. Earliest
 receipt episode timestamp owns attribution regardless of input order; differing
 version timestamps are flagged. Incompatible numeric input or total values for the same

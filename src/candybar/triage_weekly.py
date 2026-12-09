@@ -187,7 +187,8 @@ def weekly_triage(home: Path, start: float, end: float, path: Path | None = None
     for r in receipts:
         ambiguous = (not r['session'] and r['profile'] and r['nonce']
                      and len(nonce_sessions[(r['profile'], r['nonce'])]) > 1)
-        (unresolved if r['invalid_identity'] or ambiguous else resolved).append(r)
+        unscoped = not r['profile'] or not r['profile'].strip()
+        (unresolved if r['invalid_identity'] or ambiguous or unscoped else resolved).append(r)
     receipts = resolved
     unresolved_groups = {(r['profile'], r['nonce']) if r['profile'] and r['nonce'] else ('payload', r['digest'])
                          for r in unresolved if start <= r['at'] < end}

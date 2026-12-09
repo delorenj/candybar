@@ -1,6 +1,7 @@
 """Weekly triage reconciles actual source shapes, identities and window boundaries."""
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -232,6 +233,42 @@ def test_real_cli_with_local_registry_and_receipt(tmp_path):
         assert json.loads(one.stdout) == json.loads(two.stdout)
         assert json.loads(one.stdout)['triage_weekly']['input_tokens'] == 140
         receipt_file = state / 'receipts.jsonl'
+        # A missing scope never invents a run, even for a unique matching identity.
+        for profile in ('missing', None, '', '   '):
+            for sid, nonce in (('session1', 'nonce1'), (None, 'nonce1'), ('session1', None),
+                               ('receipt-only', 'unmatched')):
+                unscoped = receipt(START, sid, nonce, {'input_side': 100})
+                if profile == 'missing':
+                    del unscoped['profile']
+                else:
+                    unscoped['profile'] = profile
+                receipt_file.write_text(json.dumps(unscoped) + '\n')
+                actual = json.loads(subprocess.run(argv, env=env, text=True, capture_output=True, check=True).stdout)
+                tw = actual['triage_weekly']
+                assert tw['runs'] == 3 and tw['sized']['runs'] == 2
+                assert tw['coverage']['unresolved_identity_groups'] == 1
+                assert tw['coverage']['receipts']['available']
+        # Identical IDs in two profiles remain distinct; unscoped match cannot choose either.
+        other = tmp_path / 'profiles' / 'other'
+        other.mkdir()
+        shutil.copyfile(tmp_path / 'profiles' / 'pm' / 'state.db', other / 'state.db')
+        scoped = receipt(START, 'session1', 'nonce1', None)
+        scoped_other = receipt(START, 'session1', 'nonce1', None)
+        scoped_other['profile'] = 'other'
+        unscoped = receipt(START, 'session1', 'nonce1', None)
+        unscoped['profile'] = None
+        receipt_file.write_text(''.join(json.dumps(r) + '\n' for r in (scoped, scoped_other, unscoped)))
+        actual = json.loads(subprocess.run(argv, env=env, text=True, capture_output=True, check=True).stdout)
+        tw = actual['triage_weekly']
+        assert tw['runs'] == 6 and tw['sized']['runs'] == 4 and tw['input_tokens'] == 280
+        assert tw['coverage']['unresolved_identity_groups'] == 1
+        shutil.rmtree(other)
+        # A properly scoped distinct receipt-only identity remains an observed unknown run.
+        distinct = receipt(START, 'receipt-only', 'unmatched', {'input_side': 100})
+        receipt_file.write_text(json.dumps(distinct) + '\n')
+        actual = json.loads(subprocess.run(argv, env=env, text=True, capture_output=True, check=True).stdout)
+        assert actual['triage_weekly']['runs'] == 4
+        assert actual['triage_weekly']['coverage']['unresolved_identity_groups'] == 0
         masked = receipt(START, 'missing', 'nonce2', {'input_side': 0, 'total': 0, 'source': 'sessions', 'calls': 1})
         first = receipt(START, 'session1', 'nonce1', {'input_side': 100, 'total': 110})
         changed = receipt(START + timedelta(seconds=1), 'session1', 'nonce1', {'input_side': 200, 'total': 210})
