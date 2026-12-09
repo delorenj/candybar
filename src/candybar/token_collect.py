@@ -92,6 +92,10 @@ COORDINATION_HEAD = re.compile(
     r"^(?:Coordination request|Work request from|Cross-project intake|Authori[sz]ed bounded ordinary owner-PM intake"
     r"|Owner-scoped intake referral|Urgent provider-owner intake|\S+ PM coordinating"
     r"|{k} owner-boundary recovery coordination)".format(k=_KEY))
+# Looser, checked last and only on bloodbank messages nothing above claimed: desk-to-desk interface work and
+# a director's request to a desk ("Marge Simpson (Director of HR) ...") read as coordination too.
+COORDINATION_WORDS = re.compile(r"\b(?:coordinat\w*|interface[- ](?:agreement|proposal)|cross-project|intake)\b"
+                                r"|^[A-Z][\w-]+(?: [A-Z][\w-]+)? \((?:Director|Head) of", re.I)
 OWNER_HEAD = re.compile(r"^(?:Operator Jarad|Jarad (?:wants|asked|explicitly)|OWNER CORRECTION|Owner[- ]authori[sz]"
                         r"|Owner authorization|Owner-approved|PRIORITY IMPLEMENTATION ORDER)")
 _SIG_REF = re.compile(_KEY)
@@ -202,6 +206,8 @@ def bloodbank_kind(first_user: str) -> str:
         return "coordination"
     if OWNER_HEAD.match(head):
         return "owner-directive"
+    if COORDINATION_WORDS.search(head[:100]):
+        return "coordination"
     return "other"
 
 

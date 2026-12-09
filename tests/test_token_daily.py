@@ -474,3 +474,16 @@ def test_run_rebuilds_retries_failed_day_notes_corrections_and_logs(monkeypatch,
     assert td.load("2026-12-07", out)["delivery"]["seen_view"]["workflows"]["dispatch"] == 90
     log = [_json.loads(x) for x in (tmp_path / "state/runs.jsonl").read_text().splitlines()]
     assert log[-1]["ok"] and "send path ok" in log[-1]["line"] and "retry 2026-12-06" in log[-1]["line"]
+
+
+def test_coordination_words_and_director_relays():
+    assert tc.workflow("bloodbank", "Interface agreement request from candystore-pm for X") == "coordination"
+    assert tc.workflow("bloodbank", "TOLT-4 source-only coordination update") == "coordination"
+    assert tc.workflow("bloodbank", "Marge Simpson (Director of HR), supporting the desk") == "coordination"
+    assert tc.workflow("bloodbank", "Own game-scope POOL-1 and POOL-2 in the build") == "bloodbank-other"
+    # the looser rule never overrides a named workflow
+    assert tc.workflow("bloodbank", "Triage the ticket that just entered Todo on the X board: X-1 — intake") == "triage"
+
+
+def test_nice_max_keeps_the_longest_bar_long():
+    assert tr.nice_max(20.3e6) == 24e6 and tr.nice_max(100) == 100 and tr.nice_max(7) == 8

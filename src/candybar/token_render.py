@@ -70,7 +70,7 @@ def nice_max(v: float, ticks: int = 4) -> float:
         return 1.0
     raw = v / ticks
     mag = 10 ** math.floor(math.log10(raw))
-    for f in (1, 2, 2.5, 5, 10):
+    for f in (1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10):     # finer steps: the longest bar fills most of the plot
         if f * mag >= raw:
             return f * mag * ticks
     return 10 * mag * ticks
