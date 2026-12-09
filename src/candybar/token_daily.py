@@ -584,14 +584,16 @@ def write_atomic(path: Path, body: str, mode: int = 0o644) -> None:
     os.replace(fh.name, path)
 
 
-def load(day: str, out_dir: Path = OUT_DIR) -> dict | None:
+def load(day: str, out_dir: Path | None = None) -> dict | None:
+    out_dir = out_dir or OUT_DIR
     try:
         return json.loads((out_dir / f"{day}.json").read_text())
     except (OSError, ValueError):
         return None
 
 
-def history(before: date, days: int = 35, out_dir: Path = OUT_DIR) -> list[dict]:
+def history(before: date, days: int = 35, out_dir: Path | None = None) -> list[dict]:
+    out_dir = out_dir or OUT_DIR
     out = []
     for i in range(days, 0, -1):
         s = load((before - timedelta(days=i)).isoformat(), out_dir)
@@ -603,8 +605,9 @@ def history(before: date, days: int = 35, out_dir: Path = OUT_DIR) -> list[dict]
 SNAPSHOT_MODE = 0o640      # aggregate only, but profile and ticket names: not world-readable
 
 
-def save(snap: dict, out_dir: Path = OUT_DIR, latest: bool = True, bump: bool = True) -> Path:
+def save(snap: dict, out_dir: Path | None = None, latest: bool = True, bump: bool = True) -> Path:
     """Write one day. ``bump`` marks a rebuild (new revision); a delivery/notice record update keeps the revision."""
+    out_dir = out_dir or OUT_DIR
     old = load(snap["date"], out_dir)
     prior_rev = (old or {}).get("basis", {}).get("revision", 0)
     snap["basis"]["revision"] = prior_rev + 1 if bump else max(prior_rev, snap["basis"].get("revision") or 0)
@@ -623,7 +626,8 @@ def save(snap: dict, out_dir: Path = OUT_DIR, latest: bool = True, bump: bool = 
     return path
 
 
-def write_index(out_dir: Path = OUT_DIR) -> None:
+def write_index(out_dir: Path | None = None) -> None:
+    out_dir = out_dir or OUT_DIR
     rows = []
     for p in sorted(out_dir.glob("20??-??-??.json")):
         try:
@@ -643,11 +647,12 @@ def write_index(out_dir: Path = OUT_DIR) -> None:
 # --- building --------------------------------------------------------------------------------------
 
 
-def build(days: list[date], base: str, home: Path, with_sizes: bool, out_dir: Path = OUT_DIR,
+def build(days: list[date], base: str, home: Path, with_sizes: bool, out_dir: Path | None = None,
           gateway_data: dict | None = None) -> list[dict]:
     """Snapshots for ``days`` (chronological, contiguous), each analysed against the history before it, watch list
     replayed. The pass lint is "as of now", so only the newest day takes today's; an older day keeps the lint its
     own run observed."""
+    out_dir = out_dir or OUT_DIR
     days = sorted(days)
     wins = windows_for(days)
     t0 = time.time()
@@ -693,10 +698,11 @@ def build(days: list[date], base: str, home: Path, with_sizes: bool, out_dir: Pa
     return built
 
 
-def rebuild_span(day: date, out_dir: Path = OUT_DIR) -> list[date]:
+def rebuild_span(day: date, out_dir: Path | None = None) -> list[date]:
     """The days one run rebuilds: ``day`` plus every earlier day still inside the correction window that is
     provisional or missing, as one contiguous span. A day that leaves the window gets one last, final rebuild
     (provisional false), so no day stays provisional forever and a missed run heals itself."""
+    out_dir = out_dir or OUT_DIR
     span = [day]
     for back in range(1, CORRECTION_DAYS + 1):
         d = day - timedelta(days=back)
@@ -741,7 +747,8 @@ def correction_of(snap: dict) -> dict | None:
 
 
 class Journal:
-    def __init__(self, root: Path = STATE_DIR):
+    def __init__(self, root: Path | None = None):
+        root = root or STATE_DIR
         self.root = root
         root.mkdir(parents=True, exist_ok=True)
         os.chmod(root, 0o700)
@@ -749,7 +756,8 @@ class Journal:
         self.lock_path = root / "deliveries.lock"
 
     def __enter__(self):
-        self._fh = open(self.lock_path, "w")
+        self._fh = os.fdopen(os.open(self.lock_path, os.O_WRONLY | os.O_CREAT, 0o600), "w")
+        os.chmod(self.lock_path, 0o600)
         fcntl.flock(self._fh, fcntl.LOCK_EX)
         try:
             self.data = json.loads(self.path.read_text())
@@ -834,7 +842,22 @@ def cmd_run(args) -> int:
     line = "; ".join(msg)
     print(line)
     write_result(ok, line)
+    log_run(day, ok, line)
     return 0 if ok else 1
+
+
+def log_run(day: date, ok: bool, line: str, root: Path | None = None, keep: int = 120) -> None:
+    """One line per run (what Candybar's history does not keep: the result message), newest last, bounded."""
+    root = root or STATE_DIR
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        path = root / "runs.jsonl"
+        lines = path.read_text().splitlines()[-(keep - 1):] if path.exists() else []
+        lines.append(json.dumps({"at": iso(time.time()), "day": day.isoformat(), "ok": ok,
+                                 "invocation": os.environ.get("CANDYBAR_INVOCATION_ID"), "line": line[:2000]}))
+        write_atomic(path, "\n".join(lines) + "\n", 0o600)
+    except OSError:
+        pass
 
 
 def deliver(snap: dict, args, td, tr, corrections: list[dict], wait_s: int = 0) -> tuple[str, bool]:

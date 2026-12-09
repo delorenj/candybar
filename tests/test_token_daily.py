@@ -419,3 +419,58 @@ def _full_snap(extra):
          "gateway": {}, "allowance": {}}
     s.update(extra)
     return s
+
+
+def test_run_rebuilds_retries_failed_day_notes_corrections_and_logs(monkeypatch, tmp_path):
+    import argparse
+    import json as _json
+    out = tmp_path / "out"
+    out.mkdir()
+    monkeypatch.setattr(td, "OUT_DIR", out)
+    monkeypatch.setattr(td, "STATE_DIR", tmp_path / "state")
+    seen = {"revision": 1, "hermes_input": 100, "workflows": {"dispatch": 30, "bloodbank-other": 70}, "pm": 0}
+
+    def mk(day, wf, delivery=None):
+        s = _snap(day, 100, wf, delivery)
+        s.update({"scheduled": {"candybar_tokens": 0, "lint": []}, "coverage": {"hermes": {"complete": True}},
+                  "analysis": {"anomalies": []}, "actions": [], "watch": []})
+        return s
+    td.save(mk("2026-12-07", {"dispatch": 30, "bloodbank-other": 70}, {"sent": True, "state": "sent", "sent_view": seen}), out)
+    td.save(mk("2026-12-06", {"dispatch": 1}), out)
+    monkeypatch.setattr(td, "rebuild_span", lambda day, out_dir=out: [date(2026, 12, 6), date(2026, 12, 7), date(2026, 12, 8)])
+    monkeypatch.setattr(td, "build", lambda days, *a, **k: [mk("2026-12-06", {"dispatch": 1}),
+                                                          mk("2026-12-07", {"dispatch": 90, "bloodbank-other": 10}),
+                                                          mk("2026-12-08", {"dispatch": 100})])
+    sent = []
+    states = {"2026-12-06": {"state": "failed"}, "2026-12-07": {"state": "sent"}}
+
+    class FakeTD:
+        @staticmethod
+        def preflight(): return {"ok": True, "detail": "op ok, resend delo.sh verified, gog ok"}
+        @staticmethod
+        def delivery_state(day, to): return states.get(day)
+        @staticmethod
+        def dev_journal_link(day, wait_s=0): return {"url": None}
+        @staticmethod
+        def publish(site, day): return {"ok": True, "entry_url": f"https://s3.delo.sh/x/{day}/index.html"}
+        @staticmethod
+        def send(snap, bundle, to, force=False, view=None):
+            sent.append((snap["date"], [c["date"] for c in snap.get("corrections") or []]))
+            return {"state": "sent", "sent": True, "id": f"id-{snap['date']}", "sent_view": view}
+        @staticmethod
+        def readback(snap, to): return {"ok": True}
+
+    import candybar.token_delivery as real_td
+    import candybar.token_render as real_tr
+    monkeypatch.setattr(real_tr, "render_all", lambda s, h, w: tr.Bundle([], {}, {}, w))
+    for name in ("preflight", "delivery_state", "dev_journal_link", "publish", "send", "readback"):
+        monkeypatch.setattr(real_td, name, getattr(FakeTD, name))
+    args = argparse.Namespace(date="2026-12-08", only_day=False, base="", hermes_home=tmp_path, no_sizes=True, send=True,
+                              to="jaradd@gmail.com", no_publish=False, force_send=False, allow_no_artifact=False,
+                              wait_journal=0)
+    assert td.cmd_run(args) == 0
+    # the failed earlier day is retried first, then today's email carries the correction for the emailed day
+    assert sent == [("2026-12-06", []), ("2026-12-08", ["2026-12-07"])]
+    assert td.load("2026-12-07", out)["delivery"]["seen_view"]["workflows"]["dispatch"] == 90
+    log = [_json.loads(x) for x in (tmp_path / "state/runs.jsonl").read_text().splitlines()]
+    assert log[-1]["ok"] and "send path ok" in log[-1]["line"] and "retry 2026-12-06" in log[-1]["line"]
