@@ -1,0 +1,754 @@
+"""Daily token-cost rollup: one report day (06:00-05:59 America/New_York), categorised, trended, actioned.
+
+No LLM runs here; the whole report is deterministic and costs 0 model tokens.
+
+    python -m candybar.token_daily run [--date YYYY-MM-DD] [--send] [--no-publish] [--to ADDR]
+    python -m candybar.token_daily backfill --days 30          # snapshots only: no email, no artifact
+    python -m candybar.token_daily show [--date YYYY-MM-DD]    # print the snapshot summary
+
+``run`` (what Candybar ``token-cost-daily`` fires at 06:20 ET) builds the snapshot for the day that just
+closed, writes ``~/code/DeLoDocs/Reports/token-cost/<date>.json`` + ``latest.json`` + ``index.json``,
+renders the charts (PNG for mail, inline SVG for the page), publishes the interactive page through the
+artifacts skill, and with ``--send`` mails it (inline images) beside that day's Dev Journal.
+
+Categories (README.md in .candybars/token-cost-daily has the full contract):
+  * the WORKFLOW partition sums to the Hermes total: every session belongs to exactly one workflow, the
+    one its ROOT session started (a subagent counts where its parent tree began);
+  * PM, specialist, triage, scheduled, auxiliary, gateway and allowance views overlap that partition and
+    each other. They are never added together; each says what it is a slice of.
+"""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import math
+import os
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+from candybar import token_collect as tc
+
+SCHEMA = "token-cost/1"
+TZ = "America/New_York"
+OUT_DIR = Path(os.environ.get("TOKEN_COST_DIR", Path.home() / "code/DeLoDocs/Reports/token-cost"))
+STATE_DIR = Path(os.environ.get("TOKEN_COST_STATE", Path.home() / ".local/state/token-cost"))
+TOP_N = 10
+CORRECTION_DAYS = 7
+
+# anomaly thresholds (design: robust log-MAD z, conservative starting point, not a calibrated guarantee)
+Z_FLAG = 3.5
+MIN_ABS = 1_000_000
+DESK_MIN = 10_000_000          # a desk's day must rise this much over its median to be flagged
+TICKET_FLAGS = 5
+HISTORY_DAYS = 14
+MIN_HISTORY = 10
+NEW_MIN, NEW_SHARE = 5_000_000, 0.05
+SHIFT_PP, SHIFT_MIN = 0.10, 5_000_000
+TRIAGE_OUTLIER_MIN = 10_000_000
+RESOLVE_AFTER = 3
+SUBAGENT_SHARE, SUBAGENT_MIN = 0.6, 20_000_000
+PREAMBLE_FLAG = 15_000
+SPECIALIST_HEAVY = 20_000_000
+
+
+# --- small helpers --------------------------------------------------------------------------------
+
+
+def iso(ts: float | datetime) -> str:
+    if isinstance(ts, (int, float)):
+        ts = datetime.fromtimestamp(ts, timezone.utc)
+    return ts.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def pct(values: list[float], q: float) -> float | None:
+    """Nearest-rank percentile."""
+    if not values:
+        return None
+    s = sorted(values)
+    return s[max(0, math.ceil(q * len(s)) - 1)]
+
+
+def median(values) -> float | None:
+    values = list(values)
+    return statistics.median(values) if values else None
+
+
+def windows_for(days: list[date]) -> list[tc.Window]:
+    out = []
+    for d in days:
+        s, e = tc.report_window(d, TZ)
+        out.append(tc.Window(d.isoformat(), s.timestamp(), e.timestamp()))
+    return out
+
+
+def m(n) -> str:
+    if n is None:
+        return "-"
+    n = float(n)
+    if abs(n) >= 1e9:
+        return f"{n / 1e9:.2f}B"
+    if abs(n) >= 1e6:
+        return f"{n / 1e6:.1f}M"
+    if abs(n) >= 1e3:
+        return f"{n / 1e3:.0f}k"
+    return f"{n:.0f}"
+
+
+# --- ticket sizes (TRIAGE track: a Plane estimate per ticket, read through px) ------------------------
+
+SIZE_LABELS = ("XS", "S", "M", "L", "XL", "XXL")
+
+
+def size_of(ticket: dict) -> str:
+    for name in ticket.get("label_names") or []:
+        low = str(name).lower()
+        for prefix in ("size:", "size/", "tshirt:", "t-shirt:", "estimate:"):
+            if low.startswith(prefix) and low[len(prefix):].upper() in SIZE_LABELS:
+                return low[len(prefix):].upper()
+    point = ticket.get("point")
+    if point not in (None, ""):
+        return str(point).upper() if str(point).upper() in SIZE_LABELS else f"pt {point}"
+    if ticket.get("estimate_point"):
+        return "sized (unmapped)"
+    return "unsized"
+
+
+def ticket_sizes(refs: list[str], timeout: float = 25) -> dict[str, dict]:
+    """ref -> {size, observed_at} from ``px show REF --json``. Current as observed, never historical."""
+    def one(ref):
+        try:
+            out = subprocess.run(["px", "show", ref, "--json"], capture_output=True, text=True, timeout=timeout,
+                                 cwd=str(Path.home()))
+            data = json.loads(out.stdout)
+            return ref, {"size": size_of(data["ticket"]), "observed_at": iso(time.time())}
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+            return ref, {"size": "unavailable", "observed_at": iso(time.time())}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return dict(pool.map(one, refs))
+
+
+# --- one day's snapshot ---------------------------------------------------------------------------
+
+
+def build_views(label: str, facts: tc.DayFacts, desks: dict, candy: dict, gateway: dict, allow: dict | None,
+                lint: list[dict] | None, sizes: dict | None) -> dict:
+    rows = facts.rows()
+    for r in rows:
+        d = tc.desk(desks, r["profile"])
+        r["class"], r["project"] = d["class"], d["project"]
+    total_in = sum(r["input"] for r in rows)
+    total_out = sum(r["output"] for r in rows)
+
+    def agg(key_fn, filt=lambda r: True):
+        acc = defaultdict(lambda: {"input": 0, "output": 0, "calls": 0, "sessions": 0, "direct": 0, "children": 0})
+        for r in rows:
+            if not filt(r):
+                continue
+            a = acc[key_fn(r)]
+            a["input"] += r["input"]; a["output"] += r["output"]; a["calls"] += r["calls"]; a["sessions"] += r["sessions"]
+            a["children" if r["child"] else "direct"] += r["input"]
+        return acc
+
+    wf = agg(lambda r: r["workflow"])
+    workflows = [{"key": k, "label": tc.WORKFLOW_LABEL[k], **wf[k], "share": round(wf[k]["input"] / total_in, 4) if total_in else 0}
+                 for k in tc.WORKFLOWS if k in wf]
+    workflows.sort(key=lambda w: -w["input"])
+    by_source = {k: v["input"] for k, v in sorted(agg(lambda r: r["source"]).items(), key=lambda kv: -kv[1]["input"])}
+    classes = {k: v["input"] for k, v in agg(lambda r: r["class"]).items()}
+
+    is_pm = lambda r: r["class"] == "pm"
+    pm_total = sum(r["input"] for r in rows if is_pm(r))
+    pm_src = agg(lambda r: r["source"], is_pm)
+    projects = agg(lambda r: (r["project"], r["profile"]), is_pm)
+    plist = [{"project": p, "profile": prof, **v, "share": round(v["input"] / pm_total, 4) if pm_total else 0,
+              "child_share": round(v["children"] / v["input"], 3) if v["input"] else 0}
+             for (p, prof), v in projects.items()]
+    plist.sort(key=lambda x: -x["input"])
+    top = plist[:TOP_N]
+    rest = plist[TOP_N:]
+    if rest:
+        top = top + [{"project": f"Other ({len(rest)} desks)", "profile": None, "input": sum(x["input"] for x in rest),
+                      "direct": sum(x["direct"] for x in rest), "children": sum(x["children"] for x in rest),
+                      "share": round(sum(x["input"] for x in rest) / pm_total, 4) if pm_total else 0}]
+    pm_children = sum(x["children"] for x in plist)
+
+    non_pm = agg(lambda r: r["profile"], lambda r: r["class"] != "pm")
+    specialists = sorted(({"profile": p, "class": tc.desk(desks, p)["class"], **v} for p, v in non_pm.items()),
+                         key=lambda x: -x["input"])
+    for s in specialists:
+        s["workflows"] = {k: v["input"] for k, v in agg(lambda r: r["workflow"], lambda r, p=s["profile"]: r["profile"] == p).items()}
+
+    crank = agg(lambda r: "crank", lambda r: r["workflow"] == "crank").get("crank")
+    crank_by = sorted(({"profile": p, **v} for p, v in agg(lambda r: r["profile"], lambda r: r["workflow"] == "crank").items()),
+                      key=lambda x: -x["input"])
+    interactive = sorted(({"profile": p, **v} for p, v in agg(lambda r: r["profile"], lambda r: r["workflow"] == "interactive").items()),
+                         key=lambda x: -x["input"])
+
+    def tickets(kind):
+        acc = defaultdict(lambda: {"input": 0, "direct": 0, "children": 0, "calls": 0, "roots": 0, "profile": None})
+        unmatched = 0
+        for r in rows:
+            if r["workflow"] != kind:
+                continue
+            if not r["ticket"]:
+                unmatched += r["input"]
+                continue
+            a = acc[r["ticket"]]
+            a["input"] += r["input"]; a["calls"] += r["calls"]; a["profile"] = r["profile"]
+            a["children" if r["child"] else "direct"] += r["input"]
+            if not r["child"]:
+                a["roots"] += r["sessions"]
+        lst = sorted(({"ticket": t, **v} for t, v in acc.items()), key=lambda x: -x["input"])
+        vals = [t["input"] for t in lst]
+        return {"n": len(lst), "total": sum(vals), "mean": int(sum(vals) / len(vals)) if vals else None,
+                "median": int(median(vals)) if vals else None,
+                "p90": int(pct(vals, 0.9)) if len(vals) >= 10 else None, "p90_note": None if len(vals) >= 10 else "n<10: p90 not shown",
+                "retried": sum(t["roots"] > 1 for t in lst), "unmatched_input": unmatched, "tickets": lst}
+
+    triage = tickets("triage")
+    if sizes is not None:
+        for t in triage["tickets"]:
+            t["size"] = (sizes.get(t["ticket"]) or {}).get("size", "unavailable")
+        by = defaultdict(list)
+        for t in triage["tickets"]:
+            by[t["size"]].append(t["input"])
+        triage["by_size"] = {k: {"n": len(v), "mean": int(sum(v) / len(v)), "median": int(median(v))} for k, v in sorted(by.items())}
+        triage["sizes_observed_at"] = max((s["observed_at"] for s in sizes.values()), default=None)
+    else:
+        triage["by_size"] = None
+    dispatch = tickets("dispatch")
+    dispatch["tickets"] = dispatch["tickets"][:25]
+    triage["tickets"] = triage["tickets"][:60]
+
+    cron = agg(lambda r: (r["profile"], r["trigger"]), lambda r: r["workflow"] == "scheduled")
+    hermes_cron = sorted(({"profile": p, "trigger": t, **v} for (p, t), v in cron.items()), key=lambda x: -x["input"])
+    jobs = (candy or {}).get("jobs") or []
+    spending = [j for j in jobs if j["tokens"] or (j["agentic"] and j["runs"])]
+    sched = {"candybar_tokens": sum(j["tokens"] for j in jobs), "candybar_runs": sum(j["runs"] for j in jobs),
+             "jobs": spending, "unmetered": [j["name"] for j in spending if j["metered"] == "unmetered"],
+             "uncovered": [j["name"] for j in jobs if not j["covered"]],
+             "hermes_cron": hermes_cron, "hermes_cron_input": sum(x["input"] for x in hermes_cron),
+             "errors": (candy or {}).get("errors", [])[:5],
+             "lint": [f for f in (lint or []) if f.get("rule") in {"ungated-llm-pass", "fat-toolset", "unmetered-llm-pass", "hot-gate"}]}
+
+    aux = defaultdict(lambda: [0, 0, 0])
+    for (profile, task), (i, o, c) in facts.aux.items():
+        a = aux[task]; a[0] += i; a[1] += o; a[2] += c
+    aux_rows = sorted(({"task": k, "input": v[0], "output": v[1], "calls": v[2]} for k, v in aux.items()), key=lambda x: -x["input"])
+    calls = sum(r["calls"] for r in rows)
+    pre = facts.preamble
+    return {
+        "totals": {"hermes_input": total_in, "hermes_output": total_out, "calls": calls,
+                   "sessions": sum(r["sessions"] for r in rows), "profiles_active": len({r["profile"] for r in rows})},
+        "workflows": workflows, "by_source": by_source, "desk_classes": classes,
+        "pm": {"total": pm_total, "share": round(pm_total / total_in, 4) if total_in else 0,
+               "by_source": {k: v["input"] for k, v in sorted(pm_src.items(), key=lambda kv: -kv[1]["input"])},
+               "children": pm_children, "child_share": round(pm_children / pm_total, 3) if pm_total else 0,
+               "desks_active": len(plist), "projects": plist, "top": top},
+        "specialists": specialists[:20],
+        "crank": {**(crank or {"input": 0, "output": 0, "calls": 0, "sessions": 0}),
+                  "per_fire": int(crank["input"] / crank["sessions"]) if crank and crank["sessions"] else None,
+                  "by_profile": crank_by[:10]},
+        "interactive": interactive[:10],
+        "triage": triage, "dispatch": dispatch, "scheduled": sched,
+        "aux": aux_rows,
+        "preamble": {"n": len(pre), "median": int(median(pre)) if pre else None, "p90": int(pct(pre, 0.9)) if pre else None,
+                     "calls_today": calls,
+                     "note": "median input-side tokens per call of 1-2 call sessions: a proxy for the fixed prompt + tool-schema preamble, not a measured cost"},
+        "spanning": {"sessions": facts.spanning[0], "input": int(facts.spanning[1])},
+        "gateway": gateway, "allowance": allow,
+        "facts": rows,
+    }
+
+
+def snapshot(day: date, facts: tc.DayFacts, desks, candy, gateway, allow, lint, sizes, generated: datetime,
+             coverage_extra: dict) -> dict:
+    start, end = tc.report_window(day, TZ)
+    views = build_views(day.isoformat(), facts, desks, candy, gateway, allow, lint, sizes)
+    complete = not facts.errors
+    return {
+        "schema": SCHEMA, "date": day.isoformat(),
+        "window": {"start": iso(start), "end": iso(end), "timezone": TZ, "start_hour": 6,
+                   "hours": round((end - start).total_seconds() / 3600, 2), "contract": tc.WINDOW_CONTRACT},
+        "generated": iso(generated), "generation": uuid.uuid4().hex[:12],
+        "basis": {"hermes": tc.ATTRIBUTION,
+                  "unit": "tokens; input = input + cache read + cache write, output separate; no dollar figures (subscriptions are flat)",
+                  "provisional": (generated - end) < timedelta(days=CORRECTION_DAYS),
+                  "correction_window_days": CORRECTION_DAYS},
+        "coverage": {"hermes": {"complete": complete, "errors": facts.errors[:10]}, **coverage_extra},
+        **views,
+    }
+
+
+# --- history, trend, anomalies, watch list -------------------------------------------------------------
+
+
+def series_of(snap: dict) -> dict[str, float]:
+    s = {"total": snap["totals"]["hermes_input"], "pm": snap["pm"]["total"],
+         "candybar": snap["scheduled"]["candybar_tokens"]}
+    for w in snap["workflows"]:
+        s[f"wf:{w['key']}"] = w["input"]
+    for p in snap["pm"]["projects"]:
+        s[f"desk:{p['profile']}"] = p["input"]
+    for p in snap["specialists"]:
+        s[f"desk:{p['profile']}"] = p["input"]
+    if snap["triage"]["median"] is not None:
+        s["triage_median"] = snap["triage"]["median"]
+    if snap["preamble"]["median"] is not None:
+        s["preamble_median"] = snap["preamble"]["median"]
+    return s
+
+
+def robust_z(x: float, hist: list[float]) -> float | None:
+    lh = [math.log1p(max(h, 0)) for h in hist]
+    med = statistics.median(lh)
+    mad = statistics.median(abs(v - med) for v in lh)
+    if mad == 0:
+        return None
+    return 0.6745 * (math.log1p(max(x, 0)) - med) / mad
+
+
+def analyse(snap: dict, history: list[dict]) -> dict:
+    """Trend + anomaly flags for ``snap`` against prior complete snapshots (oldest first)."""
+    prior = [h for h in history if h["date"] < snap["date"] and h["coverage"]["hermes"]["complete"]]
+    cur = series_of(snap)
+    hs = [series_of(h) for h in prior]
+    trend = {}
+    for key in ["total", "pm", "candybar"] + [f"wf:{w}" for w in tc.WORKFLOWS]:
+        vals = [h.get(key, 0) for h in hs]
+        last7 = vals[-6:] + [cur.get(key, 0)]
+        prev7 = vals[-13:-6]
+        t = {"value": cur.get(key, 0),
+             "rolling7": int(sum(last7) / 7) if len(vals) >= 6 else None,
+             "wow": None, "wow_basis": "no baseline"}
+        if len(prev7) == 7:
+            a, b = sum(last7), sum(prev7)
+            t["wow"] = round((a - b) / b, 3) if b else None
+            t["wow_basis"] = "last 7 days vs the 7 before" if b else "zero baseline"
+        trend[key] = t
+    anomalies = []
+    recent = hs[-HISTORY_DAYS:]
+    keys = set(cur) | {k for h in recent for k in h}
+    for key in sorted(keys):
+        if key.startswith(("triage_median", "preamble_median")):
+            continue
+        x = cur.get(key, 0)
+        hist = [h.get(key, 0) for h in recent]
+        if len(hist) < MIN_HISTORY:
+            continue
+        med = statistics.median(hist)
+        if all(v == 0 for v in hist):
+            if x >= NEW_MIN or x >= NEW_SHARE * cur["total"]:
+                anomalies.append({"rule": "new-entrant", "subject": key, "value": int(x), "baseline": 0,
+                                  "detail": f"{key.split(':', 1)[-1]} spent {m(x)} after {len(hist)} days at zero"})
+            continue
+        floor = DESK_MIN if key.startswith("desk:") else MIN_ABS
+        if x - med < floor:          # only rises are cost findings; a quiet day is a trend line, not a flag
+            continue
+        z = robust_z(x, hist)
+        if z is None:
+            if x >= 2 * med and x - med >= max(floor, NEW_MIN):
+                anomalies.append({"rule": "spike", "subject": key, "value": int(x), "baseline": int(med), "score": None,
+                                  "detail": f"{key.split(':', 1)[-1]}: {m(x)} vs trailing median {m(med)} (flat history: 2x fallback)"})
+            continue
+        if z >= Z_FLAG:
+            anomalies.append({"rule": "spike", "subject": key, "value": int(x), "baseline": int(med),
+                              "score": round(z, 2), "detail": f"{key.split(':', 1)[-1]}: {m(x)} vs trailing {len(hist)}-day median {m(med)} (robust z {z:+.1f})"})
+    # category share shifts
+    total = cur["total"] or 1
+    for w in snap["workflows"]:
+        shares = [h.get(f"wf:{w['key']}", 0) / h["total"] for h in recent if h.get("total")]
+        if len(shares) < MIN_HISTORY:
+            break
+        base = statistics.median(shares)
+        delta = w["input"] / total - base
+        if abs(delta) >= SHIFT_PP and abs(w["input"] - base * total) >= SHIFT_MIN:
+            anomalies.append({"rule": "share-shift", "subject": f"wf:{w['key']}", "value": round(w["input"] / total, 3),
+                              "baseline": round(base, 3), "detail": f"{w['label']} took {w['input'] / total:.0%} of Hermes tokens vs a trailing median of {base:.0%}"})
+    # per-ticket triage outliers
+    tri_hist = [t["input"] for h in prior[-HISTORY_DAYS:] for t in h["triage"]["tickets"]]
+    if len(tri_hist) >= 10:
+        cut = max(TRIAGE_OUTLIER_MIN, 2 * statistics.median(tri_hist))
+        over = [t for t in snap["triage"]["tickets"] if t["input"] >= cut]
+        for t in over[:TICKET_FLAGS]:
+            if t["input"] >= cut:
+                anomalies.append({"rule": "triage-outlier", "subject": t["ticket"], "value": t["input"], "of": len(over),
+                                  "baseline": int(statistics.median(tri_hist)),
+                                  "detail": f"{t['ticket']} triage spent {m(t['input'])} ({t['roots']} session(s), {m(t['children'])} in subagents) vs per-ticket median {m(statistics.median(tri_hist))}"})
+    # scheduled passes without a gate (lint), and hot gates
+    for f in snap["scheduled"]["lint"]:
+        if f.get("rule") == "ungated-llm-pass":
+            anomalies.append({"rule": "ungated-pass", "subject": f.get("candybar"), "value": None, "baseline": None,
+                              "detail": f.get("detail", "")[:200]})
+    # hot gates (wake share over 7 days) stay with the weekly sweep: one day is too few fires to judge a gate
+    return {"trend": trend, "anomalies": anomalies, "history_days": len(prior),
+            "eligible": snap["coverage"]["hermes"]["complete"]}
+
+
+def update_watch(previous: list[dict], anomalies: list[dict], day: str, eligible: bool) -> list[dict]:
+    """Carry the watch list forward: open on a flag, resolve after 3 clean eligible days, reopen on recurrence."""
+    watch = {(w["rule"], w["subject"]): dict(w) for w in previous}
+    flagged = {}
+    for a in anomalies:            # one-off tickets never recur: they fold into one per-ticket watch item
+        key = (a["rule"], "wf:triage-per-ticket") if a["rule"] == "triage-outlier" else (a["rule"], a["subject"])
+        if key not in flagged:
+            flagged[key] = dict(a, subject=key[1])
+            if a["rule"] == "triage-outlier":
+                flagged[key]["detail"] = f"{a.get('of', 1)} triage ticket(s) over the outlier line; worst: {a['detail']}"
+    for key, a in flagged.items():
+        w = watch.get(key)
+        if w is None:
+            watch[key] = {"rule": a["rule"], "subject": a["subject"], "first_seen": day, "last_seen": day,
+                          "occurrences": 1, "status": "open", "clean_days": 0, "evidence": a["detail"]}
+        else:
+            if w["last_seen"] != day:
+                w["occurrences"] += 1
+            w.update({"last_seen": day, "status": "reopened" if w["status"] == "resolved" else "open",
+                      "clean_days": 0, "evidence": a["detail"]})
+    for key, w in watch.items():
+        if key in flagged or w["status"] == "resolved" or not eligible:
+            continue
+        w["clean_days"] = w.get("clean_days", 0) + 1
+        if w["clean_days"] >= RESOLVE_AFTER:
+            w["status"], w["resolved_on"] = "resolved", day
+    # resolved items fall off after 14 days
+    keep = [w for w in watch.values() if w["status"] != "resolved" or
+            (date.fromisoformat(day) - date.fromisoformat(w.get("resolved_on", day))).days <= 14]
+    return sorted(keep, key=lambda w: (w["status"] == "resolved", w["rule"], str(w["subject"])))
+
+
+# --- recommended actions (deterministic rule engine) --------------------------------------------------
+
+
+def owner_of(subject: str) -> str:
+    if subject.startswith("desk:"):
+        return subject[5:]
+    if subject.startswith("wf:"):
+        return {"wf:triage": "Krebs triage pipeline (33GOD-167)", "wf:dispatch": "the dispatched PM desks",
+                "wf:scheduled": "Candybar desk", "wf:crank": "crank (attention officer)",
+                "wf:interactive": "Jarad (chat)", "wf:oneshot-pass": "the specialists' pass owners"}.get(subject, "unassigned")
+    return "unassigned"
+
+
+def actions_for(snap: dict, analysis: dict) -> list[dict]:
+    acts = []
+
+    def add(rule, owner, action, saving_lo=None, saving_hi=None, basis="", subject=""):
+        acts.append({"rule": rule, "subject": subject, "owner": owner, "action": action,
+                     "saving_low": int(saving_lo) if saving_lo is not None else None,
+                     "saving_high": int(saving_hi) if saving_hi is not None else None, "basis": basis})
+
+    for a in analysis["anomalies"]:
+        if a["rule"] == "spike" and a["subject"].startswith("desk:"):
+            excess = a["value"] - (a["baseline"] or 0)
+            add("spike", owner_of(a["subject"]), f"Read {a['subject'][5:]}'s sessions for {snap['date']} "
+                f"(`rollups state {a['subject'][5:]}`, `candystore context latest --project ...`): was the extra work real?",
+                0, excess, "upper bound = the day's excess over its trailing median, if it was waste", a["subject"])
+        elif a["rule"] == "new-entrant":
+            add("new-entrant", owner_of(a["subject"]), f"Confirm {a['subject'][5:]} is meant to be spending now; give it a gate or a budget if it is a pass.",
+                subject=a["subject"])
+        elif a["rule"] == "triage-outlier":
+            base = a["baseline"] or 0
+            add("triage-outlier", "Krebs triage pipeline (33GOD-167)",
+                f"Right-size {a['subject']}'s triage: cap triage delegation and size the ticket before work (lean triage pass).",
+                0, max(a["value"] - base, 0), "ticket tokens minus the per-ticket median", a["subject"])
+        elif a["rule"] == "share-shift":
+            add("share-shift", owner_of(a["subject"]), f"{a['detail']}: check what moved work into this lane.", subject=a["subject"])
+    ungated = [a["subject"] for a in analysis["anomalies"] if a["rule"] == "ungated-pass"]
+    if ungated:
+        spent = {j["name"]: j["tokens"] for j in snap["scheduled"]["jobs"]}
+        listed = ", ".join(f"{n} ({m(spent.get(n, 0))} today)" for n in ungated[:8])
+        add("ungated-pass", "Candybar desk", f"Put a no-LLM gate in front of {len(ungated)} agent pass(es) that start an agent on "
+            f"every fire: {listed}.", 0, sum(spent.get(n, 0) for n in ungated),
+            "upper bound = what they reported today; the real saving is their idle fires (weekly sweep)", "candybar")
+    pm = snap["pm"]
+    for p in pm["projects"][:TOP_N]:
+        if p["input"] >= SUBAGENT_MIN and p["child_share"] >= SUBAGENT_SHARE:
+            add("subagent-fanout", p["profile"],
+                f"{p['profile']}: {p['child_share']:.0%} of its {m(p['input'])} went to delegate_task subagents. Share context "
+                "instead of re-reading it per child; cap the fan-out per ticket.",
+                0.10 * p["children"], 0.25 * p["children"], "10-25% of its subagent tokens (scenario, not measured)", f"desk:{p['profile']}")
+    pre = snap["preamble"]
+    if pre["median"] and pre["median"] >= PREAMBLE_FLAG and pre["n"] >= 20:
+        base = pre["median"] * pre["calls_today"]
+        cap = snap["totals"]["hermes_input"]
+        add("fat-preamble", "hermes-agent-pm",
+            f"The fixed per-call preamble is ~{m(pre['median'])} tokens (median of {pre['n']} short sessions). Trim tool schemas "
+            "and system prompt for passes that need few tools (no_mcp, narrower toolsets).",
+            min(0.10 * base, cap), min(0.25 * base, cap), "10-25% of preamble x calls today (scenario upper bound, not measured)", "preamble")
+    for s in snap["specialists"][:5]:
+        pw = s["workflows"].get("oneshot-pass", 0)
+        if pw >= SPECIALIST_HEAVY:
+            add("heavy-pass", s["profile"], f"{s['profile']}'s scheduled/oneshot passes spent {m(pw)}: gate them on change "
+                "(skip a pass when its inputs did not move) or lower their cadence.", None, None,
+                "no saving shown: needs the pass's idle share (weekly sweep)", f"desk:{s['profile']}")
+    tri = snap["triage"]
+    if tri["n"] >= 5 and tri["mean"] and tri["mean"] >= 2_000_000:
+        add("triage-cost", "Krebs triage pipeline (33GOD-167)",
+            f"Triage averaged {m(tri['mean'])} per ticket over {tri['n']} tickets (median {m(tri['median'])}): land the lean triage "
+            "pass (one bounded read, no implementation, no subagents).",
+            0.3 * tri["total"], 0.6 * tri["total"], "30-60% of the day's triage tokens if triage drops to a bounded pass (scenario)", "wf:triage")
+    if snap["scheduled"]["unmetered"]:
+        add("unmetered", "Candybar desk", "These agentic Candybar jobs report no token_spend, so their cost is invisible here: "
+            + ", ".join(snap["scheduled"]["unmetered"][:6]) + ".", subject="candybar")
+    al = snap.get("allowance") or {}
+    if al.get("available") and al.get("pools") and all(p["stale"] for p in al["pools"]):
+        add("stale-allowance", "AutomaticAI gateway (client-portal)",
+            f"Allowance facts stopped at {al.get('newest_observation')}: the gateway's usage/allowance publisher to Bloodbank is stalled.",
+            subject="allowance")
+    order = {"triage-outlier": 0, "spike": 1, "subagent-fanout": 2, "triage-cost": 3, "fat-preamble": 4, "ungated-pass": 5}
+    acts.sort(key=lambda a: (order.get(a["rule"], 9), -(a["saving_high"] or 0)))
+    return acts
+
+
+# --- storage ---------------------------------------------------------------------------------------
+
+
+def write_atomic(path: Path, body: str, mode: int = 0o644) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, prefix=".tc-", delete=False) as fh:
+        fh.write(body)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.chmod(fh.name, mode)
+    os.replace(fh.name, path)
+
+
+def load(day: str, out_dir: Path = OUT_DIR) -> dict | None:
+    try:
+        return json.loads((out_dir / f"{day}.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def history(before: date, days: int = 35, out_dir: Path = OUT_DIR) -> list[dict]:
+    out = []
+    for i in range(days, 0, -1):
+        s = load((before - timedelta(days=i)).isoformat(), out_dir)
+        if s and s.get("schema") == SCHEMA:
+            out.append(s)
+    return out
+
+
+def save(snap: dict, out_dir: Path = OUT_DIR, latest: bool = True) -> Path:
+    old = load(snap["date"], out_dir)
+    snap["basis"]["revision"] = (old or {}).get("basis", {}).get("revision", 0) + 1
+    if old and old.get("delivery") and not snap.get("delivery"):
+        snap["delivery"] = old["delivery"]
+    if old and old.get("artifact") and not snap.get("artifact"):
+        snap["artifact"] = old["artifact"]
+    body = json.dumps(snap, indent=1, sort_keys=True, default=str) + "\n"
+    path = out_dir / f"{snap['date']}.json"
+    write_atomic(path, body)
+    if latest:
+        newest = max((p.stem for p in out_dir.glob("20??-??-??.json")), default=snap["date"])
+        if newest == snap["date"]:
+            write_atomic(out_dir / "latest.json", body)
+    write_index(out_dir)
+    return path
+
+
+def write_index(out_dir: Path = OUT_DIR) -> None:
+    rows = []
+    for p in sorted(out_dir.glob("20??-??-??.json")):
+        try:
+            s = json.loads(p.read_text())
+        except (OSError, ValueError):
+            continue
+        rows.append({"date": s["date"], "hermes_input": s["totals"]["hermes_input"], "pm": s["pm"]["total"],
+                     "candybar": s["scheduled"]["candybar_tokens"], "anomalies": len(s.get("analysis", {}).get("anomalies", [])),
+                     "open_watch": sum(w["status"] != "resolved" for w in s.get("watch", [])),
+                     "revision": s["basis"].get("revision"), "provisional": s["basis"].get("provisional"),
+                     "complete": s["coverage"]["hermes"]["complete"],
+                     "artifact": (s.get("artifact") or {}).get("entry_url"),
+                     "emailed": bool((s.get("delivery") or {}).get("sent"))})
+    write_atomic(out_dir / "index.json", json.dumps({"schema": SCHEMA, "days": rows}, indent=1) + "\n")
+
+
+# --- building --------------------------------------------------------------------------------------
+
+
+def build(days: list[date], base: str, home: Path, with_sizes: bool, out_dir: Path = OUT_DIR,
+          gateway_data: dict | None = None) -> list[dict]:
+    """Snapshots for ``days`` (chronological), each analysed against the history before it, watch list replayed."""
+    days = sorted(days)
+    wins = windows_for(days)
+    t0 = time.time()
+    facts = tc.hermes_days(home, wins)
+    t_hermes = time.time() - t0
+    candy = tc.candybar_days(base, wins, home)
+    lint = tc.candybar_lint(base, home)
+    gw = tc.gateway_days(wins, gateway_data)
+    desks = tc.desk_index(home)
+    generated = datetime.now(timezone.utc)
+    hist = history(days[0], 35, out_dir)
+    built = []
+    for d, w in zip(days, wins):
+        f = facts[w.label]
+        sizes = None
+        if with_sizes:
+            refs = sorted({r["ticket"] for r in f.rows() if r["workflow"] == "triage" and r["ticket"]})
+            sizes = ticket_sizes(refs[:80])
+        allow = tc.allowance(datetime.fromtimestamp(w.end, timezone.utc))
+        cov = {"candybar": {"errors": candy[w.label]["errors"][:5],
+                            "uncovered_jobs": sum(not j["covered"] for j in candy[w.label]["jobs"]),
+                            "note": "per-row history is the newest 500 runs; older days of busy rows are marked uncovered"},
+               "gateway": {"available": gw[w.label].get("available"), "reason": gw[w.label].get("reason")},
+               "allowance": {"available": allow.get("available"), "newest": allow.get("newest_observation")},
+               "ticket_sizes": "observed now via px (current, not historical)" if with_sizes else "not observed for this day",
+               "collector_seconds": round(t_hermes, 1)}
+        snap = snapshot(d, f, desks, candy[w.label], gw[w.label], allow, lint if d == days[-1] else [], sizes, generated, cov)
+        snap["analysis"] = analyse(snap, hist)
+        prev = next((h for h in reversed(hist) if h["date"] < snap["date"]), None)
+        snap["watch"] = update_watch((prev or {}).get("watch", []), snap["analysis"]["anomalies"], snap["date"],
+                                     snap["analysis"]["eligible"])
+        snap["actions"] = actions_for(snap, snap["analysis"])
+        hist = [h for h in hist if h["date"] != snap["date"]] + [snap]
+        built.append(snap)
+    return built
+
+
+# --- delivery state (idempotency journal, outside git) ------------------------------------------------
+
+
+class Journal:
+    def __init__(self, root: Path = STATE_DIR):
+        self.root = root
+        root.mkdir(parents=True, exist_ok=True)
+        os.chmod(root, 0o700)
+        self.path = root / "deliveries.json"
+        self.lock_path = root / "deliveries.lock"
+
+    def __enter__(self):
+        self._fh = open(self.lock_path, "w")
+        fcntl.flock(self._fh, fcntl.LOCK_EX)
+        try:
+            self.data = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            self.data = {}
+        return self
+
+    def save(self):
+        write_atomic(self.path, json.dumps(self.data, indent=1, sort_keys=True) + "\n", 0o600)
+
+    def __exit__(self, *exc):
+        fcntl.flock(self._fh, fcntl.LOCK_UN)
+        self._fh.close()
+
+
+def write_result(ok: bool, message: str) -> None:
+    path = os.environ.get("CANDYBAR_RESULT_FILE")
+    if path:
+        try:
+            Path(path).write_text(json.dumps({"status": "success" if ok else "fail", "message": message[:500],
+                                              "metrics": {"token_spend": 0}}))
+        except OSError:
+            pass
+
+
+# --- CLI -------------------------------------------------------------------------------------------
+
+
+def cmd_backfill(args) -> int:
+    end = date.fromisoformat(args.date) if args.date else tc.latest_closed_day()
+    days = [end - timedelta(days=i) for i in range(args.days - 1, -1, -1)]
+    snaps = build(days, args.base, args.hermes_home, with_sizes=False)
+    for s in snaps:
+        save(s)
+    print(f"backfilled {len(snaps)} day(s) {days[0]}..{days[-1]} into {OUT_DIR}")
+    return 0
+
+
+def cmd_run(args) -> int:
+    from candybar import token_delivery as td
+    from candybar import token_render as tr
+    day = date.fromisoformat(args.date) if args.date else tc.latest_closed_day()
+    try:
+        snap = build([day], args.base, args.hermes_home, with_sizes=not args.no_sizes)[0]
+    except Exception as exc:  # noqa: BLE001 - the scheduler needs one honest failure line
+        write_result(False, f"token-cost {day}: build failed: {type(exc).__name__}: {exc}")
+        raise
+    old = load(day.isoformat())
+    if old:
+        snap["delivery"], snap["artifact"] = old.get("delivery"), old.get("artifact")
+    save(snap)
+    hist = history(day + timedelta(days=1), 35)
+    journal = td.dev_journal_link(day, wait_s=args.wait_journal)
+    snap["dev_journal"] = journal
+    work = Path(tempfile.mkdtemp(prefix="token-cost-"))
+    bundle = tr.render_all(snap, hist, work)
+    msg = [f"token-cost {day}: {m(snap['totals']['hermes_input'])} Hermes tokens, {len(snap['analysis']['anomalies'])} anomalies, "
+           f"{len(snap['actions'])} actions"]
+    ok = True
+    if not args.no_publish:
+        receipt = td.publish(work / "site", day)
+        snap["artifact"] = receipt
+        if not receipt.get("ok"):
+            ok = False
+        msg.append(f"artifact {receipt.get('entry_url') or receipt.get('error')}")
+    if args.send:
+        if not (snap.get("artifact") or {}).get("ok") and not args.allow_no_artifact:
+            write_result(False, "; ".join(msg + ["not sent: no verified artifact link"]))
+            save(snap)
+            return 1
+        result = td.send(snap, bundle, to=args.to, force=args.force_send)
+        snap["delivery"] = result
+        ok = ok and result.get("sent", False)
+        msg.append(f"email {result.get('state')} {result.get('id') or result.get('detail', '')}")
+        if result.get("sent") and result.get("state") == "sent":
+            rb = td.readback(snap, to=args.to)
+            snap["delivery"]["readback"] = rb
+            msg.append(f"gmail readback {'ok' if rb.get('ok') else 'FAILED'}")
+            ok = ok and rb.get("ok", False)
+    save(snap)
+    line = "; ".join(msg)
+    print(line)
+    write_result(ok, line)
+    return 0 if ok else 1
+
+
+def cmd_show(args) -> int:
+    day = args.date or (json.loads((OUT_DIR / "latest.json").read_text())["date"])
+    s = load(day)
+    if not s:
+        print(f"no snapshot for {day}")
+        return 1
+    from candybar import token_render as tr
+    print(tr.text_summary(s))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="candybar.token_daily", description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("run", "backfill", "show"):
+        p = sub.add_parser(name)
+        p.add_argument("--date", help="report day label YYYY-MM-DD (default: the day that just closed at 06:00 ET)")
+        p.add_argument("--base", default=os.environ.get("CANDYBAR_API_URL", tc.DEFAULT_BASE))
+        p.add_argument("--hermes-home", type=Path, default=tc.HERMES_HOME)
+        if name == "backfill":
+            p.add_argument("--days", type=int, default=30)
+        if name == "run":
+            p.add_argument("--send", action="store_true", help="email the report (once per day and recipient)")
+            p.add_argument("--to", default=os.environ.get("TOKEN_COST_TO", "jaradd@gmail.com"))
+            p.add_argument("--no-publish", action="store_true")
+            p.add_argument("--no-sizes", action="store_true")
+            p.add_argument("--force-send", action="store_true", help="send again even if the journal says it went")
+            p.add_argument("--allow-no-artifact", action="store_true")
+            p.add_argument("--wait-journal", type=int, default=int(os.environ.get("TOKEN_COST_WAIT_JOURNAL", "1200")),
+                           help="seconds to wait for that day's Dev Journal before sending without it")
+    args = ap.parse_args(argv)
+    return {"run": cmd_run, "backfill": cmd_backfill, "show": cmd_show}[args.cmd](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -29,12 +29,10 @@ from __future__ import annotations
 
 import argparse
 import difflib
-import glob
 import json
 import os
 import re
 import sqlite3
-import subprocess
 import sys
 import tempfile
 import time
@@ -43,6 +41,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from candybar import agent_pass_lint as lint
+# One collector library: the weekly sweep and the daily token-cost report share these helpers.
+from candybar.token_collect import (TITLE_STAMP, bloodbank_kind, gateway_ledger,  # noqa: F401 (re-exported)
+                                   profile_dbs, tokens_expr)
 
 DEFAULT_OUT = Path.home() / "code/DeLoDocs/Reports/token-sweep"
 DEFAULT_BASE = "http://127.0.0.1:8700"
@@ -60,36 +61,10 @@ TRIAGE_AVG = 1_000_000
 SURGE_FACTOR = 2.0
 SURGE_MIN = 50_000_000
 IDLE_PHRASES = re.compile(r"^\W*(\[silent\]|silent|nothing (new|to do|changed)|no (change|changes|new)|quiet|ok\W*$)", re.I)
-TITLE_STAMP = re.compile(r"\s*·\s*\w{3} \d{2} \d{2}:\d{2}\s*$")
 DIGITS = re.compile(r"\d+")
 
 
-def tokens_expr(alias: str = "s") -> str:
-    return (f"coalesce({alias}.input_tokens,0)+coalesce({alias}.cache_read_tokens,0)"
-            f"+coalesce({alias}.cache_write_tokens,0)")
-
-
 # --- state.db -----------------------------------------------------------------------------------
-
-
-def profile_dbs(home: Path) -> dict[str, Path]:
-    dbs = {Path(p).parent.name: Path(p) for p in sorted(glob.glob(str(home / "profiles/*/state.db")))}
-    if (home / "state.db").exists():
-        dbs.setdefault("default", home / "state.db")
-    return dbs
-
-
-def bloodbank_kind(first_user: str) -> str:
-    head = (first_user or "")[:200]
-    if head.startswith("Triage the ticket"):
-        return "triage"
-    if "has just dispatched it to you" in head or "Krebs has just dispatched" in head:
-        return "dispatch"
-    if "fresh thread on purpose" in head:
-        return "fresh-thread-retry"
-    if head.startswith("[coordinator"):
-        return "coordinator-intake"
-    return "other"
 
 
 def trigger_key(profile: str, source: str, title: str | None, first_user: str) -> str:
@@ -296,31 +271,6 @@ def profile_totals(dbs: dict[str, Path], since: float, until: float) -> dict[str
 
 SHARED_KEY = re.compile(r"^aai:hermes:\d+$")
 SHARED_KEY_SHARE = 0.05
-
-
-def gateway_ledger(days: int, timeout: float = 90) -> dict:
-    """The AutomaticAI gateway's own 7-day ledger by consumer (token name), read-only through `tokies`.
-
-    Requests and output tokens only: the gateway keeps input tokens per account, not per consumer. Any
-    failure (tokies missing, gateway down, slow) degrades to {"error": ...}: the sweep never depends on it.
-    """
-    rng = "7d" if days >= 7 else "24h"
-    try:
-        out = subprocess.run(["tokies", "trends", "--range", rng, "--by", "consumer", "--json"],
-                             capture_output=True, text=True, timeout=timeout, check=True).stdout
-        data = json.loads(out)["data"]
-        consumers = sorted(data.get("consumers") or [], key=lambda c: -(c.get("requests") or 0))
-        total = sum(c.get("requests") or 0 for c in consumers) or 1
-        return {"range": rng, "truncated": bool(data.get("truncated")),
-                "consumers": [{"name": c["name"], "requests": c.get("requests") or 0,
-                               "output_tokens": c.get("output_tokens") or 0,
-                               "errors": (c.get("outcomes") or {}).get("error", 0),
-                               "share": round((c.get("requests") or 0) / total, 3),
-                               "cost_usd": round(c.get("upstream_cost_usd") or 0, 2)} for c in consumers[:15]],
-                "accounts": [{"account": a["account"], "tokens": a.get("tokens") or 0, "share": a.get("share")}
-                             for a in (data.get("token_share") or [])[:8]]}
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
-        return {"error": f"{type(exc).__name__}: {str(exc)[:120]}"}
 
 
 # --- the sweep ----------------------------------------------------------------------------------
