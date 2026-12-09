@@ -3,11 +3,17 @@
   * page: published through the artifacts skill (artifact-service; MinIO behind https://s3.delo.sh), then read
     back anonymously before its link is used anywhere;
   * Dev Journal: that day's ``~/code/DeLoDocs/Reports/<date>/dev-journal.md`` (Candybar dev-journal-nightly, 06:00),
-    linked on GitHub (DeLoDocs is a private repo Jarad is signed in to). The Dev Journal's own email is disabled
-    (its Slack digest goes out by mail), so this report goes as a separate message that links it;
+    linked on GitHub (DeLoDocs is a private repo Jarad is signed in to). The Dev Journal goes out by email on its
+    own (n8n dev-journal-processor, from dev-journal@delo.sh, a few minutes after the nightly), so this report is a
+    separate message that links both the journal file and that email's Gmail thread;
   * email: Resend, the fleet's existing sender (the Dev Journal digest uses it), with every chart as an inline PNG
     attachment referenced by Content-ID (Gmail drops SVG and scripts). One message per day and recipient: a lock,
-    a local journal (~/.local/state/token-cost/deliveries.json) and Resend's Idempotency-Key;
+    a local journal (~/.local/state/token-cost/deliveries.json) and Resend's Idempotency-Key. A send that ended
+    "uncertain" (timeout, connection drop) is never repeated blind: the next run searches Gmail for it first. A
+    "failed" send (Resend said no) is retried by the next run under a new attempt key;
+  * preflight: every ``run --send`` proves the send path from wherever it runs (the Candybar daemon included):
+    the Resend key resolves through op, Resend accepts it and the sending domain is verified, and gog can search
+    Gmail, even on a day whose email already went;
   * readback: the message is found again in Gmail with ``gog`` and its inline image parts are counted.
 """
 from __future__ import annotations
@@ -16,6 +22,7 @@ import json
 import os
 import re
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -30,6 +37,13 @@ UA = "candybar-token-cost/1"
 PUBLISH = Path.home() / ".agents/skills/artifacts/scripts/publish.py"
 DELODOCS = Path.home() / "code/DeLoDocs"
 DEFAULT_FROM = "Token Cost <token-cost@delo.sh>"
+# Bounded in-invocation polls (the Dev Journal file, the Gmail readback) pause on an Event, like autosync's retry
+# backoff: they are retries inside one run, never a schedule. Candybar's heartbeat stays the only clock (AD-1).
+_PAUSE = threading.Event()
+
+
+def pause(seconds: float) -> None:
+    _PAUSE.wait(max(seconds, 0))
 
 
 def host_setting(key: str) -> str | None:
@@ -67,7 +81,7 @@ def dev_journal_link(day: date, wait_s: int = 0, poll_s: int = 30) -> dict:
     local = DELODOCS / rel
     deadline = time.time() + max(wait_s, 0)
     while not local.is_file() and time.time() < deadline:
-        time.sleep(poll_s)
+        pause(min(poll_s, max(deadline - time.time(), 0)))
     url = f"https://github.com/delorenj/DeLoDocs/blob/main/{rel}"
     if not local.is_file():
         return {"url": None, "local": False, "on_github": False,
@@ -155,13 +169,83 @@ def subject_for(snap: dict) -> str:
     return f"Token cost {snap['date']}: {td.m(snap['totals']['hermes_input'])} Hermes tokens, {flags} flag(s)"
 
 
+def sender_domain(sender: str) -> str:
+    return sender.rsplit("@", 1)[-1].strip(" >").lower()
+
+
+def preflight(timeout: float = 30) -> dict:
+    """Prove the send path without sending: op resolves the Resend key, Resend accepts it and the sending domain is
+    verified, and gog can search Gmail (the readback). Never prints or stores the key."""
+    checks = {}
+    sender = host_setting("TOKEN_COST_FROM") or DEFAULT_FROM
+    try:
+        key = resend_key()
+        checks["op"] = "ok"
+    except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        return {"ok": False, "detail": f"resend key: {str(exc)[:160]}", "checks": {"op": "failed"}}
+    try:
+        req = urllib.request.Request("https://api.resend.com/domains",
+                                     headers={"Authorization": f"Bearer {key}", "User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            domains = {d.get("name"): d.get("status") for d in (json.loads(r.read()).get("data") or [])}
+        want = sender_domain(sender)
+        checks["resend"] = f"{want} {domains.get(want, 'not on the account')}"
+        resend_ok = domains.get(want) == "verified"
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode(errors="replace")[:200]
+        # a sending-only key may not list domains, but Resend only says "restricted" to a key it accepted
+        resend_ok = exc.code in (401, 403) and "restricted_api_key" in body
+        checks["resend"] = f"HTTP {exc.code}{' (sending-only key: accepted)' if resend_ok else ''}: {body[:80]}"
+    except (OSError, ValueError) as exc:
+        resend_ok, checks["resend"] = False, f"unreachable: {str(exc)[:100]}"
+    try:
+        gog("gmail", "search", 'in:anywhere subject:"Token cost"', "--max", "1", timeout=timeout)
+        checks["gog"] = "ok"
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
+        checks["gog"] = f"failed: {str(exc)[:100]}"
+    ok = checks["op"] == "ok" and resend_ok and checks["gog"] == "ok"
+    return {"ok": ok, "checks": checks, "detail": ", ".join(f"{k} {v}" for k, v in checks.items())}
+
+
+def delivery_state(day: str, to: str) -> dict | None:
+    """The journal's record for one day and recipient, or None if no send was ever attempted."""
+    with td.Journal() as j:
+        return j.data.get(f"token-cost/{day}/{to}")
+
+
+def gmail_has(day: str, to: str) -> bool | None:
+    """True if a token-cost message for ``day`` is in Gmail, False if not, None if Gmail could not be asked."""
+    if to != "jaradd@gmail.com":
+        return None
+    try:
+        res = gog("gmail", "search", f'in:anywhere subject:"Token cost {day}"', "--max", "3")
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
+        return None
+    threads = res.get("threads") or res.get("results") or (res if isinstance(res, list) else [])
+    return bool(threads)
+
+
 def send(snap: dict, bundle: tr.Bundle, to: str = "jaradd@gmail.com", force: bool = False,
-         sender: str | None = None) -> dict:
+         sender: str | None = None, view: dict | None = None) -> dict:
     key = f"token-cost/{snap['date']}/{to}"
     with td.Journal() as j:
         prior = j.data.get(key)
         if prior and prior.get("state") == "sent" and not force:
             return {**prior, "sent": True, "state": "sent", "repeat": "already sent; not sent again"}
+        attempt = int((prior or {}).get("attempt") or 1)
+        if prior and prior.get("state") in {"uncertain", "sending"} and not force:
+            # the last try may have gone out: look before sending again (Resend's key only lasts 24h)
+            found = gmail_has(snap["date"], to)
+            if found:
+                rec = {**prior, "state": "sent", "sent": True, "recovered": "found in Gmail after an uncertain send",
+                       "at": td.iso(time.time())}
+                j.data[key] = rec
+                j.save()
+                return rec
+            if found is None:
+                return {**prior, "sent": False, "detail": "uncertain send and Gmail cannot be searched: not re-sent blind"}
+        elif prior and prior.get("state") == "failed" and not force:
+            attempt += 1             # Resend refused it: a new attempt key, so a cached refusal is not replayed
         links = tr.report_links(snap)
         html = tr.email_html(snap, bundle.charts, bundle.cids, links)
         text = tr.text_summary(snap)
@@ -169,8 +253,9 @@ def send(snap: dict, bundle: tr.Bundle, to: str = "jaradd@gmail.com", force: boo
                    "subject": subject_for(snap), "html": html, "text": text,
                    "attachments": tr.inline_attachments(bundle),
                    "headers": {"X-Token-Cost-Date": snap["date"], "X-Token-Cost-Generation": snap["generation"]}}
-        idem = key.replace("/", "-") + (f"-{int(time.time())}" if force else "")
-        j.data[key] = {"state": "sending", "at": td.iso(time.time()), "subject": payload["subject"], "idempotency_key": idem}
+        idem = key.replace("/", "-") + (f"-a{attempt}" if attempt > 1 else "") + (f"-{int(time.time())}" if force else "")
+        j.data[key] = {"state": "sending", "at": td.iso(time.time()), "subject": payload["subject"], "idempotency_key": idem,
+                       "attempt": attempt}
         j.save()
         try:
             req = urllib.request.Request(RESEND, data=json.dumps(payload).encode(), method="POST",
@@ -180,14 +265,16 @@ def send(snap: dict, bundle: tr.Bundle, to: str = "jaradd@gmail.com", force: boo
                 resp = json.loads(r.read())
             rec = {"state": "sent", "sent": True, "id": resp.get("id"), "at": td.iso(time.time()), "to": to,
                    "subject": payload["subject"], "inline_images": len(payload["attachments"]), "idempotency_key": idem,
-                   "transport": "resend"}
+                   "transport": "resend", "attempt": attempt}
+            if view:
+                rec["sent_view"] = view
         except urllib.error.HTTPError as exc:
             rec = {"state": "failed", "sent": False, "detail": f"HTTP {exc.code}: {exc.read().decode(errors='replace')[:300]}",
-                   "at": td.iso(time.time()), "to": to}
+                   "at": td.iso(time.time()), "to": to, "attempt": attempt}
         except (OSError, urllib.error.URLError, RuntimeError, ValueError) as exc:
             # uncertain: the next run searches Gmail by subject before it tries again
             rec = {"state": "uncertain", "sent": False, "detail": str(exc)[:300], "at": td.iso(time.time()), "to": to,
-                   "subject": payload["subject"]}
+                   "subject": payload["subject"], "idempotency_key": idem, "attempt": attempt}
         j.data[key] = rec
         j.save()
         return rec
@@ -222,7 +309,7 @@ def readback(snap: dict, to: str = "jaradd@gmail.com", wait_s: int = 120) -> dic
             return {"ok": False, "detail": f"gog search: {exc}"}
         if threads:
             break
-        time.sleep(10)
+        pause(10)
     if not threads:
         return {"ok": False, "detail": f"no Gmail thread for {query} within {wait_s}s"}
     tid = threads[0].get("id") or threads[0].get("threadId")

@@ -48,23 +48,32 @@ ATTRIBUTION = ("request-time estimate: each Hermes session's recorded tokens are
                "(assistant messages), each placed at its own timestamp. Exact for sessions whose calls all fall in "
                "the day; approximate for sessions that span days (their later, larger-context calls are under-weighted).")
 
+# "local" and "desktop" are a person typing into a local Hermes session (pane or desktop app): chat too.
 INTERACTIVE = {"telegram", "cli", "discord", "slack", "whatsapp", "signal", "api_server", "webhook", "matrix",
-               "email", "sms", "homeassistant", "mattermost", "tui", "acp", "dingtalk", "feishu", "wecom"}
-WORKFLOWS = ["scheduled", "triage", "dispatch", "review", "voice-memo", "bloodbank-other", "crank", "oneshot-pass",
-             "interactive", "unlinked-subagent", "other"]
+               "email", "sms", "homeassistant", "mattermost", "tui", "acp", "dingtalk", "feishu", "wecom",
+               "local", "desktop"}
+WORKFLOWS = ["scheduled", "triage", "dispatch", "review", "voice-memo", "ci-failure", "coordination", "owner-directive",
+             "bloodbank-other", "crank", "oneshot-pass", "tool-pass", "interactive", "unlinked-subagent", "other"]
 WORKFLOW_LABEL = {
     "scheduled": "Scheduled (Hermes cron)",
     "triage": "Triage (bloodbank)",
     "dispatch": "Dispatch / implementation",
     "review": "Review turns (Krebs tick)",
     "voice-memo": "Voice memo intake",
+    "ci-failure": "CI failure follow-ups",
+    "coordination": "Cross-desk coordination / intake",
+    "owner-directive": "Owner directives (relayed)",
     "bloodbank-other": "Other bloodbank events",
     "crank": "Crank officers",
     "oneshot-pass": "Oneshot passes",
+    "tool-pass": "Scripted passes (source tool)",
     "interactive": "Interactive chat",
     "unlinked-subagent": "Subagents, parent not found",
     "other": "Other sources",
 }
+# The two buckets that hold spend no named workflow claims. The report lists their top first-message
+# signatures so a new workflow shows up by name instead of hiding in "other".
+UNCLASSIFIED = ("bloodbank-other", "other")
 # A Plane project identifier may start with a digit (33GOD-167); it needs at least one letter.
 _KEY = r"(?=[A-Z0-9]*[A-Z])[A-Z0-9]{2,12}-\d{1,6}"
 TICKET = re.compile(rf"\b({_KEY})\b")
@@ -77,6 +86,16 @@ DISPATCH_HEAD = re.compile(rf"^({_KEY}) [—-]")
 FIRST_USER_CHARS = 1000
 CRANK = re.compile(r"crank (attention )?officer", re.I)
 TITLE_STAMP = re.compile(r"\s*·\s*\w{3} \d{2} \d{2}:\d{2}\s*$")
+# Signatures read off 2026-11-07..12-08 "other bloodbank" spend (first user message, anchored at its start).
+CI_FAILURE_HEAD = re.compile(r"^(?:The nightly test suite failed|The (?:CI|build|test) (?:run |job )?failed|CI failed)")
+COORDINATION_HEAD = re.compile(
+    r"^(?:Coordination request|Work request from|Cross-project intake|Authori[sz]ed bounded ordinary owner-PM intake"
+    r"|Owner-scoped intake referral|Urgent provider-owner intake|\S+ PM coordinating"
+    r"|{k} owner-boundary recovery coordination)".format(k=_KEY))
+OWNER_HEAD = re.compile(r"^(?:Operator Jarad|Jarad (?:wants|asked|explicitly)|OWNER CORRECTION|Owner[- ]authori[sz]"
+                        r"|Owner authorization|Owner-approved|PRIORITY IMPLEMENTATION ORDER)")
+_SIG_REF = re.compile(_KEY)
+_SIG_NUM = re.compile(r"\d+")
 
 
 def tokens_expr(alias: str = "s") -> str:
@@ -176,7 +195,25 @@ def bloodbank_kind(first_user: str) -> str:
         return "review"
     if head.startswith("[Voice memo transcript"):
         return "voice-memo"
+    # And three more (2026-11-07..12-08): CI-failure events, desk-to-desk coordination, relayed owner directives.
+    if CI_FAILURE_HEAD.match(head):
+        return "ci-failure"
+    if COORDINATION_HEAD.match(head):
+        return "coordination"
+    if OWNER_HEAD.match(head):
+        return "owner-directive"
     return "other"
+
+
+def signature(first_user: str) -> str:
+    """A short, stable, aggregate name for a first message: its first 6 words, ticket keys and numbers masked.
+
+    Never a body: it exists so unclassified spend can be named and given its own workflow."""
+    head = " ".join((first_user or "").split())[:80]
+    if not head:
+        return "(no user message)"
+    head = _SIG_NUM.sub("N", _SIG_REF.sub("REF", head))
+    return " ".join(head.split()[:6])[:56]
 
 
 def ticket_ref(first_user: str) -> str | None:
@@ -192,9 +229,14 @@ def workflow(source: str, first_user: str) -> str:
     if source == "bloodbank":
         kind = bloodbank_kind(first_user)
         return {"triage": "triage", "dispatch": "dispatch", "fresh-thread-retry": "dispatch",
-                "review": "review", "voice-memo": "voice-memo"}.get(kind, "bloodbank-other")
+                "review": "review", "voice-memo": "voice-memo", "ci-failure": "ci-failure",
+                "coordination": "coordination", "coordinator-intake": "coordination",
+                "owner-directive": "owner-directive"}.get(kind, "bloodbank-other")
     if source == "oneshot":
         return "crank" if CRANK.search((first_user or "")[:200]) else "oneshot-pass"
+    if source == "tool":
+        # a script or tool launched the session with a pass contract (gruvato-pm's continuous loop, QA reviewers)
+        return "tool-pass"
     if source in INTERACTIVE:
         return "interactive"
     if source == "subagent":
@@ -217,6 +259,8 @@ class DayFacts:
     """Everything one report day needs from state.db, aggregated (never a prompt or a transcript)."""
     facts: dict = field(default_factory=lambda: defaultdict(lambda: [0.0, 0.0, 0, set()]))
     aux: dict = field(default_factory=lambda: defaultdict(lambda: [0, 0, 0]))
+    # (workflow, source, signature) -> [input, root sessions] for the UNCLASSIFIED workflows only
+    sigs: dict = field(default_factory=lambda: defaultdict(lambda: [0.0, set()]))
     preamble: list = field(default_factory=list)
     spanning: list = field(default_factory=lambda: [0, 0.0])   # sessions crossing a boundary, their tokens here
     errors: list = field(default_factory=list)
@@ -284,7 +328,7 @@ def _profile_pass(profile, db, lo, hi, ordered, starts, out) -> None:
         root = _roots(sessions)
         first: dict[str, str] = {}
         for rid in {root[s] for s in cands}:
-            if sessions[rid][1] in {"bloodbank", "oneshot", "subagent"}:
+            if sessions[rid][1] in {"bloodbank", "oneshot", "subagent"} or workflow(sessions[rid][1], "") == "other":
                 row = con.execute("select substr(content,1,?) from messages where session_id=? and role='user' "
                                   "order by id limit 1", (FIRST_USER_CHARS, rid)).fetchone()
                 first[rid] = (row[0] if row else "") or ""
@@ -325,6 +369,9 @@ def _profile_pass(profile, db, lo, hi, ordered, starts, out) -> None:
             day = out[w.label]
             f = day.facts[(profile, wf, rsource, child, ticket, trigger)]
             f[0] += tin * share; f[1] += tout * share; f[2] += n; f[3].add(sid)
+            if wf in UNCLASSIFIED:
+                g = day.sigs[(wf, rsource, signature(fu))]
+                g[0] += tin * share; g[1].add(f"{profile}/{rid}")
             if n < n_all:
                 day.spanning[0] += 1; day.spanning[1] += tin * share
             elif 1 <= calls <= 2 and tin:

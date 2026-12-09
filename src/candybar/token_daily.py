@@ -7,9 +7,12 @@ No LLM runs here; the whole report is deterministic and costs 0 model tokens.
     python -m candybar.token_daily show [--date YYYY-MM-DD]    # print the snapshot summary
 
 ``run`` (what Candybar ``token-cost-daily`` fires at 06:20 ET) builds the snapshot for the day that just
-closed, writes ``~/code/DeLoDocs/Reports/token-cost/<date>.json`` + ``latest.json`` + ``index.json``,
-renders the charts (PNG for mail, inline SVG for the page), publishes the interactive page through the
-artifacts skill, and with ``--send`` mails it (inline images) beside that day's Dev Journal.
+closed AND rebuilds every earlier day still inside the 7-day correction window (one collector pass; a day turns
+final on its last rebuild, and a missed day is filled in), writes ``~/code/DeLoDocs/Reports/token-cost/<date>.json``
++ ``latest.json`` + ``index.json``, renders the charts (PNG for mail, inline SVG for the page), publishes the
+interactive page through the artifacts skill, and with ``--send`` proves the send path, retries an earlier day
+whose email failed, and mails the day beside its Dev Journal, with a "corrections" note for any emailed day whose
+rebuilt numbers moved materially since Jarad saw them.
 
 Categories (README.md in .candybars/token-cost-daily has the full contract):
   * the WORKFLOW partition sums to the Hermes total: every session belongs to exactly one workflow, the
@@ -58,6 +61,15 @@ RESOLVE_AFTER = 3
 SUBAGENT_SHARE, SUBAGENT_MIN = 0.6, 20_000_000
 PREAMBLE_FLAG = 15_000
 SPECIALIST_HEAVY = 20_000_000
+UNCLASSIFIED_SHARE, SIGNATURE_MIN = 0.10, 20_000_000
+# The PM total is every PM desk AND every director desk (Jarad: "PM (total sessions, essentially confined to Hermes
+# fleet agents)"; the brief: "all *-pm/director desks"). Named specialists (Penny, Peter Griffin ...) stay apart.
+PM_CLASSES = ("pm", "director")
+
+
+def sig_id(*parts: str) -> str:
+    import hashlib
+    return hashlib.sha1("\x1f".join(parts).encode()).hexdigest()[:8]
 
 
 # --- small helpers --------------------------------------------------------------------------------
@@ -171,27 +183,32 @@ def build_views(label: str, facts: tc.DayFacts, desks: dict, candy: dict, gatewa
     by_source = {k: v["input"] for k, v in sorted(agg(lambda r: r["source"]).items(), key=lambda kv: -kv[1]["input"])}
     classes = {k: v["input"] for k, v in agg(lambda r: r["class"]).items()}
 
-    is_pm = lambda r: r["class"] == "pm"
+    is_pm = lambda r: r["class"] in PM_CLASSES
     pm_total = sum(r["input"] for r in rows if is_pm(r))
     pm_src = agg(lambda r: r["source"], is_pm)
-    projects = agg(lambda r: (r["project"], r["profile"]), is_pm)
-    plist = [{"project": p, "profile": prof, **v, "share": round(v["input"] / pm_total, 4) if pm_total else 0,
-              "child_share": round(v["children"] / v["input"], 3) if v["input"] else 0}
-             for (p, prof), v in projects.items()]
+    desk_wf = defaultdict(dict)
+    for (prof, key), v in agg(lambda r: (r["profile"], r["workflow"])).items():
+        desk_wf[prof][key] = v["input"]
+    projects = agg(lambda r: (r["project"], r["profile"], r["class"]), is_pm)
+    plist = [{"project": p, "profile": prof, "class": cls, "label": p if cls == "pm" else prof, **v,
+              "share": round(v["input"] / pm_total, 4) if pm_total else 0,
+              "child_share": round(v["children"] / v["input"], 3) if v["input"] else 0,
+              "workflows": desk_wf.get(prof, {})}
+             for (p, prof, cls), v in projects.items()]
     plist.sort(key=lambda x: -x["input"])
     top = plist[:TOP_N]
     rest = plist[TOP_N:]
     if rest:
-        top = top + [{"project": f"Other ({len(rest)} desks)", "profile": None, "input": sum(x["input"] for x in rest),
+        top = top + [{"project": f"Other ({len(rest)} desks)", "label": f"Other ({len(rest)} desks)", "profile": None,
+                      "class": "other", "input": sum(x["input"] for x in rest),
                       "direct": sum(x["direct"] for x in rest), "children": sum(x["children"] for x in rest),
                       "share": round(sum(x["input"] for x in rest) / pm_total, 4) if pm_total else 0}]
     pm_children = sum(x["children"] for x in plist)
+    pm_by_class = {k: v["input"] for k, v in agg(lambda r: r["class"], is_pm).items()}
 
-    non_pm = agg(lambda r: r["profile"], lambda r: r["class"] != "pm")
-    specialists = sorted(({"profile": p, "class": tc.desk(desks, p)["class"], **v} for p, v in non_pm.items()),
-                         key=lambda x: -x["input"])
-    for s in specialists:
-        s["workflows"] = {k: v["input"] for k, v in agg(lambda r: r["workflow"], lambda r, p=s["profile"]: r["profile"] == p).items()}
+    non_pm = agg(lambda r: r["profile"], lambda r: not is_pm(r))
+    specialists = sorted(({"profile": p, "class": tc.desk(desks, p)["class"], **v, "workflows": desk_wf.get(p, {})}
+                          for p, v in non_pm.items()), key=lambda x: -x["input"])
 
     crank = agg(lambda r: "crank", lambda r: r["workflow"] == "crank").get("crank")
     crank_by = sorted(({"profile": p, **v} for p, v in agg(lambda r: r["profile"], lambda r: r["workflow"] == "crank").items()),
@@ -252,15 +269,25 @@ def build_views(label: str, facts: tc.DayFacts, desks: dict, candy: dict, gatewa
     aux_rows = sorted(({"task": k, "input": v[0], "output": v[1], "calls": v[2]} for k, v in aux.items()), key=lambda x: -x["input"])
     calls = sum(r["calls"] for r in rows)
     pre = facts.preamble
+    sig_rows = sorted(({"workflow": wfk, "source": src, "signature": sig, "id": sig_id(wfk, src, sig),
+                        "input": int(round(v[0])), "sessions": len(v[1])}
+                       for (wfk, src, sig), v in facts.sigs.items() if v[0] >= 1), key=lambda x: -x["input"])
+    uncl_in = sum(w["input"] for w in workflows if w["key"] in tc.UNCLASSIFIED)
     return {
         "totals": {"hermes_input": total_in, "hermes_output": total_out, "calls": calls,
                    "sessions": sum(r["sessions"] for r in rows), "profiles_active": len({r["profile"] for r in rows})},
         "workflows": workflows, "by_source": by_source, "desk_classes": classes,
         "pm": {"total": pm_total, "share": round(pm_total / total_in, 4) if total_in else 0,
+               "classes": list(PM_CLASSES), "by_class": pm_by_class,
                "by_source": {k: v["input"] for k, v in sorted(pm_src.items(), key=lambda kv: -kv[1]["input"])},
                "children": pm_children, "child_share": round(pm_children / pm_total, 3) if pm_total else 0,
-               "desks_active": len(plist), "projects": plist, "top": top},
+               "desks_active": len(plist), "directors_active": sum(p["class"] == "director" for p in plist),
+               "projects": plist, "top": top},
         "specialists": specialists[:20],
+        "unclassified": {"input": uncl_in, "share": round(uncl_in / total_in, 4) if total_in else 0,
+                         "workflows": list(tc.UNCLASSIFIED), "signatures": sig_rows[:15],
+                         "note": "first 6 words of the root session's first message, ticket keys and numbers masked; "
+                                 "aggregate names only, kept out of the public page"},
         "crank": {**(crank or {"input": 0, "output": 0, "calls": 0, "sessions": 0}),
                   "per_fire": int(crank["input"] / crank["sessions"]) if crank and crank["sessions"] else None,
                   "by_profile": crank_by[:10]},
@@ -328,6 +355,8 @@ def analyse(snap: dict, history: list[dict]) -> dict:
     prior = [h for h in history if h["date"] < snap["date"] and h["coverage"]["hermes"]["complete"]]
     cur = series_of(snap)
     hs = [series_of(h) for h in prior]
+    week_ago = (date.fromisoformat(snap["date"]) - timedelta(days=7)).isoformat()
+    lw = next((series_of(h) for h in prior if h["date"] == week_ago), None)
     trend = {}
     for key in ["total", "pm", "candybar"] + [f"wf:{w}" for w in tc.WORKFLOWS]:
         vals = [h.get(key, 0) for h in hs]
@@ -335,11 +364,15 @@ def analyse(snap: dict, history: list[dict]) -> dict:
         prev7 = vals[-13:-6]
         t = {"value": cur.get(key, 0),
              "rolling7": int(sum(last7) / 7) if len(vals) >= 6 else None,
-             "wow": None, "wow_basis": "no baseline"}
+             "wow": None, "wow_basis": "no baseline",
+             # the same weekday one week earlier: the day-level comparison ("wow" compares 7-day sums)
+             "same_day_last_week": int(lw.get(key, 0)) if lw is not None else None, "dow": None}
+        if lw is not None and lw.get(key, 0):
+            t["dow"] = round((cur.get(key, 0) - lw[key]) / lw[key], 3)
         if len(prev7) == 7:
             a, b = sum(last7), sum(prev7)
             t["wow"] = round((a - b) / b, 3) if b else None
-            t["wow_basis"] = "last 7 days vs the 7 before" if b else "zero baseline"
+            t["wow_basis"] = "sum of the last 7 days vs the sum of the 7 before" if b else "zero baseline"
         trend[key] = t
     anomalies = []
     recent = hs[-HISTORY_DAYS:]
@@ -442,7 +475,11 @@ def owner_of(subject: str) -> str:
         return {"wf:triage": "Krebs triage pipeline (33GOD-167)", "wf:dispatch": "the dispatched PM desks",
                 "wf:scheduled": "Candybar desk", "wf:crank": "crank (attention officer)",
                 "wf:interactive": "Jarad (chat)", "wf:oneshot-pass": "the specialists' pass owners",
-                "wf:review": "Krebs review turns (krebs tick)", "wf:voice-memo": "the desks receiving voice memos"}.get(subject, "unassigned")
+                "wf:review": "Krebs review turns (krebs tick)", "wf:voice-memo": "the desks receiving voice memos",
+                "wf:ci-failure": "the desks receiving CI-failure events", "wf:coordination": "the coordinating PM desks",
+                "wf:owner-directive": "Jarad (owner directives)", "wf:tool-pass": "the scripts launching tool passes",
+                "wf:bloodbank-other": "Candybar desk (token_collect signatures)",
+                "wf:other": "Candybar desk (token_collect signatures)"}.get(subject, "unassigned")
     return "unassigned"
 
 
@@ -492,12 +529,29 @@ def actions_for(snap: dict, analysis: dict) -> list[dict]:
             f"The fixed per-call preamble is ~{m(pre['median'])} tokens (median of {pre['n']} short sessions). Trim tool schemas "
             "and system prompt for passes that need few tools (no_mcp, narrower toolsets).",
             min(0.10 * base, cap), min(0.25 * base, cap), "10-25% of preamble x calls today (scenario upper bound, not measured)", "preamble")
-    for s in snap["specialists"][:5]:
-        pw = s["workflows"].get("oneshot-pass", 0)
+    # heavy passes: named specialists AND director desks (directors count in the PM total, but their
+    # scheduled/oneshot passes are the same gateable cost as a specialist's)
+    heavy = [s for s in snap["specialists"]] + [p for p in pm["projects"] if p.get("class") == "director"]
+    heavy.sort(key=lambda x: -(x.get("workflows") or {}).get("oneshot-pass", 0))
+    for s in heavy[:6]:
+        pw = (s.get("workflows") or {}).get("oneshot-pass", 0)
         if pw >= SPECIALIST_HEAVY:
             add("heavy-pass", s["profile"], f"{s['profile']}'s scheduled/oneshot passes spent {m(pw)}: gate them on change "
                 "(skip a pass when its inputs did not move) or lower their cadence.", None, None,
                 "no saving shown: needs the pass's idle share (weekly sweep)", f"desk:{s['profile']}")
+    un = snap.get("unclassified") or {}
+    sigs = un.get("signatures") or []
+    big = [g for g in sigs if g["input"] >= SIGNATURE_MIN]
+    if big or (un.get("share", 0) >= UNCLASSIFIED_SHARE and sigs):
+        named = big[:3] or sigs[:1]
+        head = (f"{m(un.get('input'))} ({un.get('share', 0):.0%}) went to no named workflow. Give these first-message signatures a "
+                "workflow in token_collect.bloodbank_kind (or confirm they are one-off): ")
+        add("unclassified", "Candybar desk (token_collect.bloodbank_kind)",
+            head + "; ".join(f"#{g['id']} [{g['source']}] {m(g['input'])} over {g['sessions']} session(s)" for g in named) + ".",
+            None, None, "naming the work, not a saving: an unnamed category cannot be trended or gated", "wf:bloodbank-other")
+        # the signature text is private (first words of a prompt): mail and rollups only, never the public page
+        acts[-1]["action_private"] = head + "; ".join(
+            f"'{g['signature']}' [{g['source']}] {m(g['input'])} over {g['sessions']} session(s)" for g in named) + "."
     tri = snap["triage"]
     if tri["n"] >= 5 and tri["mean"] and tri["mean"] >= 2_000_000:
         add("triage-cost", "Krebs triage pipeline (33GOD-167)",
@@ -546,20 +600,25 @@ def history(before: date, days: int = 35, out_dir: Path = OUT_DIR) -> list[dict]
     return out
 
 
-def save(snap: dict, out_dir: Path = OUT_DIR, latest: bool = True) -> Path:
+SNAPSHOT_MODE = 0o640      # aggregate only, but profile and ticket names: not world-readable
+
+
+def save(snap: dict, out_dir: Path = OUT_DIR, latest: bool = True, bump: bool = True) -> Path:
+    """Write one day. ``bump`` marks a rebuild (new revision); a delivery/notice record update keeps the revision."""
     old = load(snap["date"], out_dir)
-    snap["basis"]["revision"] = (old or {}).get("basis", {}).get("revision", 0) + 1
+    prior_rev = (old or {}).get("basis", {}).get("revision", 0)
+    snap["basis"]["revision"] = prior_rev + 1 if bump else max(prior_rev, snap["basis"].get("revision") or 0)
     if old and old.get("delivery") and not snap.get("delivery"):
         snap["delivery"] = old["delivery"]
     if old and old.get("artifact") and not snap.get("artifact"):
         snap["artifact"] = old["artifact"]
     body = json.dumps(snap, indent=1, sort_keys=True, default=str) + "\n"
     path = out_dir / f"{snap['date']}.json"
-    write_atomic(path, body)
+    write_atomic(path, body, SNAPSHOT_MODE)
     if latest:
         newest = max((p.stem for p in out_dir.glob("20??-??-??.json")), default=snap["date"])
         if newest == snap["date"]:
-            write_atomic(out_dir / "latest.json", body)
+            write_atomic(out_dir / "latest.json", body, SNAPSHOT_MODE)
     write_index(out_dir)
     return path
 
@@ -578,7 +637,7 @@ def write_index(out_dir: Path = OUT_DIR) -> None:
                      "complete": s["coverage"]["hermes"]["complete"],
                      "artifact": (s.get("artifact") or {}).get("entry_url"),
                      "emailed": bool((s.get("delivery") or {}).get("sent"))})
-    write_atomic(out_dir / "index.json", json.dumps({"schema": SCHEMA, "days": rows}, indent=1) + "\n")
+    write_atomic(out_dir / "index.json", json.dumps({"schema": SCHEMA, "days": rows}, indent=1) + "\n", SNAPSHOT_MODE)
 
 
 # --- building --------------------------------------------------------------------------------------
@@ -586,7 +645,9 @@ def write_index(out_dir: Path = OUT_DIR) -> None:
 
 def build(days: list[date], base: str, home: Path, with_sizes: bool, out_dir: Path = OUT_DIR,
           gateway_data: dict | None = None) -> list[dict]:
-    """Snapshots for ``days`` (chronological), each analysed against the history before it, watch list replayed."""
+    """Snapshots for ``days`` (chronological, contiguous), each analysed against the history before it, watch list
+    replayed. The pass lint is "as of now", so only the newest day takes today's; an older day keeps the lint its
+    own run observed."""
     days = sorted(days)
     wins = windows_for(days)
     t0 = time.time()
@@ -598,13 +659,17 @@ def build(days: list[date], base: str, home: Path, with_sizes: bool, out_dir: Pa
     desks = tc.desk_index(home)
     generated = datetime.now(timezone.utc)
     hist = history(days[0], 35, out_dir)
+    sizes_all = None
+    if with_sizes:      # one bounded px read per ticket for the whole run, not one per day
+        refs = sorted({r["ticket"] for w in wins for r in facts[w.label].rows() if r["workflow"] == "triage" and r["ticket"]})
+        sizes_all = ticket_sizes(refs[-150:])
     built = []
     for d, w in zip(days, wins):
         f = facts[w.label]
         sizes = None
-        if with_sizes:
-            refs = sorted({r["ticket"] for r in f.rows() if r["workflow"] == "triage" and r["ticket"]})
-            sizes = ticket_sizes(refs[:80])
+        if sizes_all is not None:
+            refs = {r["ticket"] for r in f.rows() if r["workflow"] == "triage" and r["ticket"]}
+            sizes = {k: v for k, v in sizes_all.items() if k in refs}
         allow = tc.allowance(datetime.fromtimestamp(w.end, timezone.utc))
         cov = {"candybar": {"errors": candy[w.label]["errors"][:5],
                             "uncovered_jobs": sum(not j["covered"] for j in candy[w.label]["jobs"]),
@@ -613,7 +678,11 @@ def build(days: list[date], base: str, home: Path, with_sizes: bool, out_dir: Pa
                "allowance": {"available": allow.get("available"), "newest": allow.get("newest_observation")},
                "ticket_sizes": "observed now via px (current, not historical)" if with_sizes else "not observed for this day",
                "collector_seconds": round(t_hermes, 1)}
-        snap = snapshot(d, f, desks, candy[w.label], gw[w.label], allow, lint if d == days[-1] else [], sizes, generated, cov)
+        if d == days[-1]:
+            day_lint = lint
+        else:
+            day_lint = ((load(d.isoformat(), out_dir) or {}).get("scheduled") or {}).get("lint") or []
+        snap = snapshot(d, f, desks, candy[w.label], gw[w.label], allow, day_lint, sizes, generated, cov)
         snap["analysis"] = analyse(snap, hist)
         prev = next((h for h in reversed(hist) if h["date"] < snap["date"]), None)
         snap["watch"] = update_watch((prev or {}).get("watch", []), snap["analysis"]["anomalies"], snap["date"],
@@ -622,6 +691,50 @@ def build(days: list[date], base: str, home: Path, with_sizes: bool, out_dir: Pa
         hist = [h for h in hist if h["date"] != snap["date"]] + [snap]
         built.append(snap)
     return built
+
+
+def rebuild_span(day: date, out_dir: Path = OUT_DIR) -> list[date]:
+    """The days one run rebuilds: ``day`` plus every earlier day still inside the correction window that is
+    provisional or missing, as one contiguous span. A day that leaves the window gets one last, final rebuild
+    (provisional false), so no day stays provisional forever and a missed run heals itself."""
+    span = [day]
+    for back in range(1, CORRECTION_DAYS + 1):
+        d = day - timedelta(days=back)
+        old = load(d.isoformat(), out_dir)
+        if old is None or (old.get("basis") or {}).get("provisional", True):
+            span = [day - timedelta(days=k) for k in range(back, -1, -1)]
+    return span
+
+
+def sent_view(snap: dict) -> dict:
+    """What a reader saw: the numbers a correction notice compares a rebuilt day against."""
+    return {"revision": snap["basis"].get("revision"), "hermes_input": snap["totals"]["hermes_input"],
+            "workflows": {w["key"]: w["input"] for w in snap["workflows"]}, "pm": snap["pm"]["total"]}
+
+
+CORRECTION_TOTAL, CORRECTION_SHARE = 0.05, 0.05
+
+
+def correction_of(snap: dict) -> dict | None:
+    """How ``snap`` differs from what Jarad last saw of that day (its email, or a later correction notice)."""
+    deliv = snap.get("delivery") or {}
+    seen = deliv.get("seen_view") or deliv.get("sent_view")
+    if not deliv.get("sent") or not seen:
+        return None
+    now_v = sent_view(snap)
+    t0, t1 = seen["hermes_input"] or 0, now_v["hermes_input"] or 0
+    changes = []
+    if t0 and abs(t1 - t0) / t0 >= CORRECTION_TOTAL:
+        changes.append(f"Hermes total {m(t0)} → {m(t1)}")
+    for key in sorted(set(seen["workflows"]) | set(now_v["workflows"])):
+        a = (seen["workflows"].get(key, 0) / t0) if t0 else 0
+        b = (now_v["workflows"].get(key, 0) / t1) if t1 else 0
+        if abs(b - a) >= CORRECTION_SHARE:
+            changes.append(f"{tc.WORKFLOW_LABEL.get(key, key)} {a:.0%} → {b:.0%}")
+    if not changes:
+        return None
+    return {"date": snap["date"], "from_revision": seen.get("revision"), "to_revision": now_v["revision"],
+            "changes": changes, "view": now_v}
 
 
 # --- delivery state (idempotency journal, outside git) ------------------------------------------------
@@ -679,48 +792,86 @@ def cmd_run(args) -> int:
     from candybar import token_delivery as td
     from candybar import token_render as tr
     day = date.fromisoformat(args.date) if args.date else tc.latest_closed_day()
+    span = rebuild_span(day) if not args.only_day else [day]
     try:
-        snap = build([day], args.base, args.hermes_home, with_sizes=not args.no_sizes)[0]
+        snaps = build(span, args.base, args.hermes_home, with_sizes=not args.no_sizes)
     except Exception as exc:  # noqa: BLE001 - the scheduler needs one honest failure line
         write_result(False, f"token-cost {day}: build failed: {type(exc).__name__}: {exc}")
         raise
-    old = load(day.isoformat())
-    if old:
-        snap["delivery"], snap["artifact"] = old.get("delivery"), old.get("artifact")
-    save(snap)
-    hist = history(day + timedelta(days=1), 35)
-    journal = td.dev_journal_link(day, wait_s=args.wait_journal)
-    snap["dev_journal"] = journal
-    work = Path(tempfile.mkdtemp(prefix="token-cost-"))
-    bundle = tr.render_all(snap, hist, work)
+    for s in snaps:
+        save(s)                       # keeps each day's delivery/artifact record, bumps its revision
+    snap = snaps[-1]
+    older = snaps[:-1]
     msg = [f"token-cost {day}: {m(snap['totals']['hermes_input'])} Hermes tokens, {len(snap['analysis']['anomalies'])} anomalies, "
            f"{len(snap['actions'])} actions"]
+    if older:
+        finals = [s["date"] for s in older if not s["basis"]["provisional"]]
+        msg.append(f"rebuilt {len(older)} earlier day(s) {older[0]['date']}..{older[-1]['date']}"
+                   + (f" ({', '.join(finals)} now final)" if finals else ""))
     ok = True
-    if not args.no_publish:
-        receipt = td.publish(work / "site", day)
-        snap["artifact"] = receipt
-        if not receipt.get("ok"):
-            ok = False
-        msg.append(f"artifact {receipt.get('entry_url') or receipt.get('error')}")
     if args.send:
-        if not (snap.get("artifact") or {}).get("ok") and not args.allow_no_artifact:
-            write_result(False, "; ".join(msg + ["not sent: no verified artifact link"]))
-            save(snap)
-            return 1
-        result = td.send(snap, bundle, to=args.to, force=args.force_send)
-        snap["delivery"] = result
-        ok = ok and result.get("sent", False)
-        msg.append(f"email {result.get('state')} {result.get('id') or result.get('detail', '')}")
-        if result.get("sent") and result.get("state") == "sent":
-            rb = td.readback(snap, to=args.to)
-            snap["delivery"]["readback"] = rb
-            msg.append(f"gmail readback {'ok' if rb.get('ok') else 'FAILED'}")
-            ok = ok and rb.get("ok", False)
-    save(snap)
+        pre = td.preflight()
+        msg.append("send path " + ("ok" if pre["ok"] else "FAILED") + f": {pre['detail']}")
+        ok = ok and pre["ok"]
+        # a day whose email failed or is uncertain is retried here, once per run, before today's
+        for s in older:
+            state = td.delivery_state(s["date"], args.to)
+            if state and state.get("state") != "sent":
+                line_s, ok_s = deliver(s, args, td, tr, corrections=[])
+                msg.append(f"retry {s['date']}: {line_s}")
+                ok = ok and ok_s
+    snap["corrections"] = [c for c in (correction_of(s) for s in older) if c]
+    line_d, ok_d = deliver(snap, args, td, tr, corrections=snap["corrections"], wait_s=args.wait_journal)
+    msg.append(line_d)
+    ok = ok and ok_d
+    delivered = (snap.get("delivery") or {})
+    if args.send and delivered.get("sent") and delivered.get("state") == "sent" and not delivered.get("repeat"):
+        for c in snap["corrections"]:          # Jarad has now seen the corrected numbers of that day
+            s = load(c["date"])
+            if s and s.get("delivery"):
+                s["delivery"]["seen_view"] = c["view"]
+                save(s, bump=False)
     line = "; ".join(msg)
     print(line)
     write_result(ok, line)
     return 0 if ok else 1
+
+
+def deliver(snap: dict, args, td, tr, corrections: list[dict], wait_s: int = 0) -> tuple[str, bool]:
+    """Render, publish and (with --send) mail one day. Returns (status line, ok); records land on the snapshot."""
+    day = date.fromisoformat(snap["date"])
+    hist = history(day + timedelta(days=1), 35)
+    snap["dev_journal"] = td.dev_journal_link(day, wait_s=wait_s)
+    snap["corrections"] = corrections
+    work = Path(tempfile.mkdtemp(prefix="token-cost-"))
+    bundle = tr.render_all(snap, hist, work)
+    out, ok = [], True
+    if not args.no_publish:
+        receipt = td.publish(work / "site", day)
+        snap["artifact"] = receipt
+        ok = ok and bool(receipt.get("ok"))
+        out.append(f"artifact {receipt.get('entry_url')}" if receipt.get("ok") else f"artifact failed {receipt.get('error')}")
+    if args.send:
+        if not (snap.get("artifact") or {}).get("ok") and not args.allow_no_artifact:
+            out.append("not sent: no verified artifact link")
+            save(snap, bump=False)
+            return "; ".join(out), False
+        result = td.send(snap, bundle, to=args.to, force=args.force_send, view=sent_view(snap))
+        if result.get("repeat"):
+            snap["delivery"] = {**(snap.get("delivery") or {}), "sent": True, "state": "sent",
+                                "last_checked": iso(time.time())}
+            out.append(f"email already sent ({result.get('id')}); not sent again")
+        else:
+            snap["delivery"] = result
+            out.append(f"email {result.get('state')} {result.get('id') or result.get('detail', '')}".strip())
+            ok = ok and bool(result.get("sent"))
+            if result.get("sent") and result.get("state") == "sent":
+                rb = td.readback(snap, to=args.to)
+                snap["delivery"]["readback"] = rb
+                out.append(f"gmail readback {'ok' if rb.get('ok') else 'FAILED'}")
+                ok = ok and bool(rb.get("ok"))
+    save(snap, bump=False)
+    return "; ".join(out), ok
 
 
 def cmd_show(args) -> int:
@@ -749,6 +900,8 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--to", default=os.environ.get("TOKEN_COST_TO", "jaradd@gmail.com"))
             p.add_argument("--no-publish", action="store_true")
             p.add_argument("--no-sizes", action="store_true")
+            p.add_argument("--only-day", action="store_true",
+                           help="rebuild only --date, not the provisional days before it (default: the whole correction span)")
             p.add_argument("--force-send", action="store_true", help="send again even if the journal says it went")
             p.add_argument("--allow-no-artifact", action="store_true")
             p.add_argument("--wait-journal", type=int, default=int(os.environ.get("TOKEN_COST_WAIT_JOURNAL", "1200")),

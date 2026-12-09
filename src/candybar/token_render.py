@@ -84,9 +84,14 @@ class Chart:
     svg: str                       # class-styled SVG (no palette inside)
     table: list[list] = field(default_factory=list)   # header row first
     note: str = ""
+    # the public page's version when the mail version names private things (first-message signatures)
+    public: "Chart | None" = None
 
     def themed(self, palette: dict) -> str:
         return self.svg.replace("<!--STYLE-->", svg_style(palette), 1)
+
+    def for_page(self) -> "Chart":
+        return self.public or self
 
 
 def _frame(height: int, body: str) -> str:
@@ -241,16 +246,21 @@ def charts_for(s: dict, hist: list[dict]) -> list[Chart]:
                     note="Overlaps the workflow chart: these runs are Hermes cron or oneshot sessions there. Hermes cron sessions by job: "
                          + ", ".join(f"{c['trigger']} ({c['profile']}) {m(c['input'])}" for c in sch["hermes_cron"][:6])))
     pm = s["pm"]
-    out.append(hbar("pm-source", "3 · PM desks: all sessions by trigger",
-                    f"{pm['desks_active']} PM desks spent {m(pm['total'])} ({pm['share']:.0%} of Hermes), subagents included.",
-                    [(src, v, f"{src}: {m(v)} ({v / (pm['total'] or 1):.0%} of PM)") for src, v in pm["by_source"].items()]))
+    lab = lambda p: p.get("label") or p["project"]
+    dirs = pm.get("directors_active")
+    who = f"{pm['desks_active']} PM and director desks" + (f" ({dirs} directors)" if dirs is not None else "")
+    out.append(hbar("pm-source", "3 · PM and director desks: all sessions by trigger",
+                    f"{who} spent {m(pm['total'])} ({pm['share']:.0%} of Hermes), subagents included.",
+                    [(src, v, f"{src}: {m(v)} ({v / (pm['total'] or 1):.0%} of PM)") for src, v in pm["by_source"].items()],
+                    note=("By desk class: " + ", ".join(f"{k} {m(v)}" for k, v in (pm.get("by_class") or {}).items()))
+                    if pm.get("by_class") else ""))
     out.append(hbar("pm-top", f"4 · PM outliers: top {min(10, pm['desks_active'])} desks",
-                    "Share of all PM tokens; the long tail is folded into Other.",
-                    [(p["project"], p["input"], f"{p['project']}: {m(p['input'])}, {p['share']:.0%} of PM") for p in pm["top"]],
+                    "Share of all PM tokens (directors included, shown by profile); the long tail is folded into Other.",
+                    [(lab(p), p["input"], f"{lab(p)} ({p.get('class', 'pm')}): {m(p['input'])}, {p['share']:.0%} of PM") for p in pm["top"]],
                     fmt=m))
     out.append(stacked("pm-subagents", "5 · PM subagents, grouped under their PM",
                        f"delegate_task children resolved through parent_session_id. {pm['child_share']:.0%} of PM tokens went to subagents.",
-                       [(p["project"], p["direct"], p["children"]) for p in pm["projects"][:12]], names=("PM session", "its subagents")))
+                       [(lab(p), p["direct"], p["children"]) for p in pm["projects"][:12]], names=("PM session", "its subagents")))
     tri = s["triage"]
     stats = f"{tri['n']} tickets · mean {m(tri['mean'])} · median {m(tri['median'])} · p90 {m(tri['p90']) if tri['p90'] else 'n<10'} · {tri['retried']} re-triaged"
     out.append(hbar("triage", "6 · Triage, per ticket", stats,
@@ -264,8 +274,8 @@ def charts_for(s: dict, hist: list[dict]) -> list[Chart]:
                     f"{disp['n']} tickets · mean {m(disp['mean'])} · median {m(disp['median'])}",
                     [(t["ticket"], t["input"], f"{t['ticket']} ({t['profile']}): {m(t['input'])}, {m(t['children'])} in subagents")
                      for t in disp["tickets"][:12]]))
-    out.append(hbar("specialists", "8 · Named specialists and directors (not PM desks)",
-                    "Penny, Peter Griffin, Steve Jobs and the directors, all their workflows together.",
+    out.append(hbar("specialists", "8 · Named specialists (not PM or director desks)",
+                    "Penny, Peter Griffin and the other named agents, all their workflows together.",
                     [(x["profile"], x["input"], f"{x['profile']} ({x['class']}): " + ", ".join(f"{k} {m(v)}" for k, v in x["workflows"].items()))
                      for x in s["specialists"][:12]]))
     cr = s["crank"]
@@ -290,6 +300,21 @@ def charts_for(s: dict, hist: list[dict]) -> list[Chart]:
     out.append(meters("allowance", "12 · Subscription allowance per pool (provider-reported)",
                       "Context only: utilisation is what the provider reported, never derived from token counts.",
                       al.get("pools") or [], note=al.get("reason") or ""))
+    un = s.get("unclassified")
+    if un is not None:
+        sigs = un.get("signatures") or []
+        title = "13 · Unclassified spend, by first-message signature"
+        sub = (f"{m(un['input'])} ({un['share']:.0%} of Hermes) went to no named workflow (other bloodbank events, other "
+               "sources). Each signature is a candidate for its own workflow.")
+        mail = hbar("unclassified", title, sub,
+                    [(f"{g['signature']}", g["input"], f"[{g['source']}] {g['signature']}: {m(g['input'])}, {g['sessions']} session(s)")
+                     for g in sigs[:12]], label_w=300,
+                    note="Signature = the first 6 words of the root session's first message, ticket keys and numbers masked.")
+        mail.public = hbar("unclassified", title, sub,
+                           [(f"#{g['id']} · {g['source']}", g["input"], f"signature #{g['id']} ({g['source']}): {m(g['input'])}, "
+                             f"{g['sessions']} session(s)") for g in sigs[:12]],
+                           note="Signature text is in the email and the private snapshot, never on this public page.")
+        out.append(mail)
     # trends
     days = hist[-29:] + [s] if not hist or hist[-1]["date"] != s["date"] else hist[-30:]
     dates = [h["date"] for h in days]
@@ -298,11 +323,11 @@ def charts_for(s: dict, hist: list[dict]) -> list[Chart]:
         vals = [fn(h) for h in days]
         return list(zip(dates, vals)), list(zip(dates, rolling(vals)))
 
-    wfv = lambda key: (lambda h: next((w["input"] for w in h["workflows"] if w["key"] == key), 0))
+    wfv = lambda *keys: (lambda h: sum(w["input"] for w in h["workflows"] if w["key"] in keys))
     panels = [("Hermes total", *series(lambda h: h["totals"]["hermes_input"])),
-              ("PM desks", *series(lambda h: h["pm"]["total"])),
+              ("PM + director desks", *series(lambda h: h["pm"]["total"])),
               ("Dispatch", *series(wfv("dispatch"))), ("Triage", *series(wfv("triage"))),
-              ("Other bloodbank", *series(wfv("bloodbank-other"))), ("Oneshot passes", *series(wfv("oneshot-pass"))),
+              ("Unclassified", *series(wfv("bloodbank-other", "other"))), ("Oneshot + tool passes", *series(wfv("oneshot-pass", "tool-pass"))),
               ("Interactive chat", *series(wfv("interactive"))), ("Candybar-reported", *series(lambda h: h["scheduled"]["candybar_tokens"]))]
     out.append(multiples("trends", f"Trends · {len(days)} days", "Daily value in gray, 7-day rolling mean in blue. Same request-time basis every day.", panels))
     return out
@@ -330,11 +355,16 @@ def saving(a: dict) -> str:
 
 def kpis(s: dict) -> list[tuple[str, str, str]]:
     tr = s["analysis"]["trend"]["total"]
-    wow = f"{tr['wow']:+.0%} week over week" if tr.get("wow") is not None else tr.get("wow_basis", "")
+    if tr.get("dow") is not None:
+        wow = f"{tr['dow']:+.0%} vs same day last week"
+    elif tr.get("wow") is not None:
+        wow = f"7-day sum {tr['wow']:+.0%} vs the 7 before"
+    else:
+        wow = tr.get("wow_basis", "")
     pm = s["pm"]
     tri = s["triage"]
     return [("Hermes tokens", m(s["totals"]["hermes_input"]), f"7-day mean {m(tr.get('rolling7'))} · {wow}"),
-            ("PM desks", m(pm["total"]), f"{pm['share']:.0%} of Hermes · {pm['child_share']:.0%} in subagents"),
+            ("PM + director desks", m(pm["total"]), f"{pm['share']:.0%} of Hermes · {pm['child_share']:.0%} in subagents"),
             ("Triage per ticket", m(tri["mean"]), f"median {m(tri['median'])} · {tri['n']} tickets"),
             ("Scheduled (Candybar)", m(s["scheduled"]["candybar_tokens"]), f"{s['scheduled']['candybar_tokens'] / (s['totals']['hermes_input'] or 1):.1%} of Hermes"),
             ("Preamble per call", m(s["preamble"]["median"]), f"proxy, n={s['preamble']['n']}"),
@@ -342,17 +372,26 @@ def kpis(s: dict) -> list[tuple[str, str, str]]:
              "all consumers")]
 
 
+def trend_line(name: str, t: dict) -> str:
+    """One unambiguous sentence: today vs the 7-day mean, vs the same weekday last week, and the 7-day sums."""
+    parts = [f"{name}: {m(t['value'])} today, 7-day mean {m(t['rolling7'])}"]
+    if t.get("same_day_last_week") is not None:
+        parts.append(f"same day last week {m(t['same_day_last_week'])}" + (f" ({t['dow']:+.0%})" if t.get("dow") is not None else ""))
+    if t.get("wow") is not None:
+        parts.append(f"last 7 days {t['wow']:+.0%} vs the 7 days before")
+    return "; ".join(parts) + "."
+
+
 def synthesis(s: dict) -> dict:
     """Trend lines, anomaly flags and the watch list as short sentences."""
     tr = s["analysis"]["trend"]
     lines = []
-    for key, name in [("total", "Hermes total"), ("pm", "PM desks"), ("wf:dispatch", "Dispatch"), ("wf:triage", "Triage"),
+    for key, name in [("total", "Hermes total"), ("pm", "PM + director desks"), ("wf:dispatch", "Dispatch"), ("wf:triage", "Triage"),
                       ("wf:oneshot-pass", "Oneshot passes"), ("candybar", "Candybar-reported")]:
         t = tr.get(key) or {}
         if t.get("rolling7") is None:
             continue
-        wow = f", {t['wow']:+.0%} week over week" if t.get("wow") is not None else ""
-        lines.append(f"{name}: {m(t['value'])} today vs a 7-day mean of {m(t['rolling7'])}{wow}.")
+        lines.append(trend_line(name, t))
     anomalies = [a["detail"] for a in s["analysis"]["anomalies"] if a["rule"] != "ungated-pass"]
     ungated = [a["subject"] for a in s["analysis"]["anomalies"] if a["rule"] == "ungated-pass"]
     if ungated:
@@ -360,8 +399,10 @@ def synthesis(s: dict) -> dict:
         anomalies.append(f"{len(ungated)} enabled agent pass(es) have no gate: {', '.join(ungated[:8])}{more}.")
     watch = [w for w in s.get("watch", []) if w["status"] != "resolved"]
     resolved = [w for w in s.get("watch", []) if w["status"] == "resolved" and w.get("resolved_on") == s["date"]]
+    corrections = [f"{c['date']} (revision {c.get('from_revision') or '?'} → {c['to_revision']}): " + "; ".join(c["changes"])
+                   for c in s.get("corrections") or []]
     return {"trend": lines, "anomalies": anomalies, "watch": watch, "resolved": resolved,
-            "history_days": s["analysis"]["history_days"]}
+            "history_days": s["analysis"]["history_days"], "corrections": corrections}
 
 
 def method_notes(s: dict) -> list[str]:
@@ -373,8 +414,10 @@ def method_notes(s: dict) -> list[str]:
              f"Unit: {s['basis']['unit']}.",
              f"{s['spanning']['sessions']} sessions crossed a day boundary and contributed {m(s['spanning']['input'])} here by the even split.",
              "Overlaps: the workflow chart is the only partition. PM, specialist, triage, scheduled, auxiliary, gateway and allowance "
-             "views are slices or other ledgers and are never summed with it.",
-             f"Revision {s['basis'].get('revision', 1)}" + (" (provisional: sessions still running can move it for 7 days)" if s["basis"].get("provisional") else "") + ".",
+             "views are slices or other ledgers and are never summed with it. The PM total counts PM desks and director desks.",
+             f"Revision {s['basis'].get('revision', 1)}" + (" (provisional: every morning's run rebuilds the 7 days before it, so "
+                                                              "sessions still running can move this day until it turns final)"
+                                                              if s["basis"].get("provisional") else " (final)") + ".",
              f"Coverage: Hermes {'complete' if cov['hermes']['complete'] else 'PARTIAL ' + '; '.join(cov['hermes']['errors'][:3])}; "
              f"Candybar {cov['candybar'].get('uncovered_jobs', 0)} busy row(s) without full history for this day; "
              f"gateway {'yes' if cov['gateway'].get('available') else 'no (' + str(cov['gateway'].get('reason')) + ')'}; "
@@ -411,7 +454,7 @@ def page_html(s: dict, charts: list[Chart], links: dict) -> str:
     syn = synthesis(s)
     k = "".join(f'<div class="kpi"><div class="l">{esc(a)}</div><div class="v">{esc(b)}</div><div class="d">{esc(c)}</div></div>' for a, b, c in kpis(s))
     blocks = []
-    for c in charts[:-1]:
+    for c in (x.for_page() for x in charts[:-1]):
         blocks.append(f'<section class="card" id="{c.key}"><h3>{esc(c.title)}</h3><p class="s">{esc(c.subtitle)}</p><div class="chart">{c.svg.replace("<!--STYLE-->", "")}</div>'
                       + (f'<p class="note">{esc(c.note)}</p>' if c.note else "")
                       + f'<details><summary>Table view</summary><div class="scroll">{table_html(c.table)}</div></details></section>')
@@ -428,6 +471,7 @@ def page_html(s: dict, charts: list[Chart], links: dict) -> str:
 <div class="kpis">{k}</div>
 <h2>Where the tokens went</h2>{''.join(blocks)}
 <h2>Trends and anomalies</h2>
+{('<section class="card"><h3>Corrections to earlier emails</h3><ul>' + ''.join(f'<li>{esc(x)}</li>' for x in syn['corrections']) + '</ul></section>') if syn['corrections'] else ''}
 <section class="card"><h3>{esc(trend.title)}</h3><p class="s">{esc(trend.subtitle)}</p><div class="chart">{trend.svg.replace('<!--STYLE-->', '')}</div>
 <details><summary>Table view</summary><div class="scroll">{table_html(trend.table)}</div></details></section>
 <section class="card"><h3>Trend</h3><ul>{''.join(f'<li>{esc(x)}</li>' for x in syn['trend']) or '<li>not enough history yet</li>'}</ul>
@@ -458,7 +502,7 @@ def email_html(s: dict, charts: list[Chart], cids: dict, links: dict) -> str:
                       f'<p style="margin:0 0 6px;color:{ink2};font-size:12px">{esc(c.subtitle)}</p>'
                       f'<img src="cid:{cids[c.key]}" width="640" alt="{esc(c.title)}" style="width:100%;max-width:640px;height:auto;display:block">'
                       + (f'<p style="margin:4px 0 0;color:{ink2};font-size:12px">{esc(c.note)}</p>' if c.note else ""))
-    acts = "".join(f"<tr><td {td}>{esc(a['owner'])}</td><td {td}>{esc(a['action'])}</td><td {td}>"
+    acts = "".join(f"<tr><td {td}>{esc(a['owner'])}</td><td {td}>{esc(a.get('action_private') or a['action'])}</td><td {td}>"
                    f"{esc(saving(a))}</td></tr>"
                    for a in s["actions"][:12])
     watch = "".join(f"<li>{esc(w['status'])} · {esc(w['rule'])} · {esc(w['subject'])} (since {esc(w['first_seen'])}, {w['occurrences']} day(s)): "
@@ -475,6 +519,8 @@ def email_html(s: dict, charts: list[Chart], cids: dict, links: dict) -> str:
 <h2 style="font-size:17px;margin:24px 0 0">Where the tokens went</h2>
 {''.join(blocks)}
 <h2 style="font-size:17px;margin:32px 0 4px">Trends and anomalies</h2>
+{('<p style="font-size:13px;margin:8px 0 2px"><b>Corrections to earlier emails</b> (those days were rebuilt since you saw them)</p><ul style="font-size:13px;padding-left:18px">'
+  + ''.join(f'<li>{esc(x)}</li>' for x in syn['corrections']) + '</ul>') if syn['corrections'] else ''}
 {f'<img src="cid:{trend_cid}" width="640" alt="trends" style="width:100%;max-width:640px;height:auto;display:block">' if trend_cid else ''}
 <ul style="font-size:13px;padding-left:18px">{''.join(f'<li>{esc(x)}</li>' for x in syn['trend']) or '<li>not enough history yet</li>'}</ul>
 <p style="font-size:13px;margin:8px 0 2px"><b>Flags today</b></p>
@@ -494,12 +540,18 @@ def text_summary(s: dict) -> str:
     lines = [f"Token cost {s['date']} (06:00-05:59 ET, {s['window']['start']} - {s['window']['end']}), revision {s['basis'].get('revision')}",
              "  " + " | ".join(f"{a} {b}" for a, b, _ in kpis(s)), "Workflows (partition):"]
     lines += [f"  {w['label']}: {m(w['input'])} ({w['share']:.0%}; subagents {m(w['children'])})" for w in s["workflows"]]
-    lines.append("Top PM desks: " + ", ".join(f"{p['project']} {m(p['input'])}" for p in s["pm"]["top"][:6]))
+    lines.append("Top PM/director desks: " + ", ".join(f"{p.get('label') or p['project']} {m(p['input'])}" for p in s["pm"]["top"][:6]))
     lines.append("Specialists: " + ", ".join(f"{p['profile']} {m(p['input'])}" for p in s["specialists"][:5]))
+    un = s.get("unclassified") or {}
+    if un.get("signatures"):
+        lines.append(f"Unclassified {m(un['input'])} ({un['share']:.0%}): " + "; ".join(
+            f"'{g['signature']}' [{g['source']}] {m(g['input'])}" for g in un["signatures"][:4]))
     lines.append("Trend: " + " ".join(syn["trend"][:3]))
+    if syn["corrections"]:
+        lines.append("Corrections: " + " | ".join(syn["corrections"][:4]))
     lines.append("Flags: " + ("; ".join(syn["anomalies"][:6]) or "none"))
     lines.append(f"Watch: {len(syn['watch'])} open: " + "; ".join(f"{w['rule']} {w['subject']}" for w in syn["watch"][:6]))
-    lines.append("Actions: " + " / ".join(f"[{a['owner']}] {a['action'][:110]}" for a in s["actions"][:5]))
+    lines.append("Actions: " + " / ".join(f"[{a['owner']}] {(a.get('action_private') or a['action'])[:110]}" for a in s["actions"][:5]))
     if (s.get("artifact") or {}).get("entry_url"):
         lines.append(f"Full report: {s['artifact']['entry_url']}")
     return "\n".join(lines)
@@ -523,9 +575,8 @@ def render_all(s: dict, hist: list[dict], work: Path, links: dict | None = None)
     site = work / "site"
     site.mkdir(exist_ok=True)
     links = links if links is not None else report_links(s)
+    # The page carries every number in its tables; the raw snapshot (with first-message signatures) stays private.
     (site / "index.html").write_text(page_html(s, charts, links), encoding="utf-8")
-    (site / "snapshot.json").write_text(json.dumps({k: v for k, v in s.items() if k not in {"facts", "delivery"}},
-                                                   indent=1, default=str), encoding="utf-8")
     return Bundle(charts, pngs, cids, site)
 
 

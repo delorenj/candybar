@@ -30,7 +30,14 @@ journal. If the journal never appears, the email goes out anyway and says so.
    assistant messages (one per API call), each at its own timestamp. This is a **request-time estimate**: it is exact for
    sessions whose calls all fall within the day, and approximate for sessions that span days. Each session counts once, under the
    workflow of its root session (parent links are followed). The workflows are `scheduled`, `triage`, `dispatch`,
-   `review` (Krebs review turns), `voice-memo`, `bloodbank-other`, `crank`, `oneshot-pass`, `interactive`, `unlinked-subagent` and `other`, and they sum to the Hermes total.
+   `review` (Krebs review turns), `voice-memo`, `ci-failure`, `coordination` (desk-to-desk intake), `owner-directive`,
+   `bloodbank-other`, `crank`, `oneshot-pass`, `tool-pass` (script-launched, source `tool`), `interactive`
+   (telegram, cli, local, desktop ...), `unlinked-subagent` and `other`, and they sum to the Hermes total.
+   `bloodbank-other` and `other` are the unclassified buckets: the report lists their top first-message
+   signatures (first 6 words, ticket keys and numbers masked) so new work shows up by name, and the `unclassified`
+   action asks for a workflow once one signature passes 20M or the buckets pass 10%. Signature text stays in the
+   private snapshot, the email and rollups; the public page shows only an id.
+   The PM total counts PM desks and director desks (registry role); named specialists stay apart.
 2. Candybar runs and `tokenSpend` per job (this overlaps Hermes cron and oneshot sessions), the gateway's hourly per-consumer
    log through `tokies` (7 days kept), and the latest `bloodbank.llm.allowance.observed` per pool from Candystore.
 3. Ticket sizes come through `px show --json`. They read "unsized" until the TRIAGE track sets an estimate.
@@ -40,13 +47,22 @@ journal. If the journal never appears, the email goes out anyway and says so.
    - New entrants, share shifts of 10pp or more, triage-ticket outliers, and ungated passes (lint).
 5. The watch list carries forward. An item resolves after 3 clean days and reopens if the problem recurs.
 6. Actions come from a deterministic rule engine. Each one has an owner and a saving range with its basis.
-7. Write `~/code/DeLoDocs/Reports/token-cost/<day>.json`, `latest.json` and `index.json` atomically; DeLoDocs autocommit
-   pushes them. A day stays provisional for 7 days, and every rebuild bumps `basis.revision`.
+7. Write `~/code/DeLoDocs/Reports/token-cost/<day>.json`, `latest.json` and `index.json` atomically (mode 0640);
+   DeLoDocs autocommit pushes them. Each run rebuilds the closed day AND every earlier day still provisional (or
+   missing) inside the 7-day correction window, in one collector pass; a day's last rebuild marks it final.
+   Every rebuild bumps `basis.revision`. If an emailed day moved materially (total by 5% or a workflow share by
+   5 points) since Jarad saw it, the next email carries a "Corrections to earlier emails" note, once.
 8. Publish the interactive page with the artifacts skill
    (`https://s3.delo.sh/projects/candybar/<day>/token-cost/index.html`) and read it back anonymously.
-9. Send one HTML email through Resend (`token-cost@delo.sh`, key `RESEND_API_KEY_REF` in `~/.config/33god/host.env`) with
+9. Preflight the send path from wherever the run executes (the Candybar daemon included): op resolves the Resend
+   key, Resend accepts it and `delo.sh` is verified, and gog can search Gmail. This runs even when the day's email
+   already went, so every scheduled fire proves tomorrow's send.
+10. Send one HTML email through Resend (`token-cost@delo.sh`, key `RESEND_API_KEY_REF` in `~/.config/33god/host.env`) with
    inline CID PNG charts, then read it back from Gmail with `gog`. Delivery is idempotent per day and recipient: the journal at
-   `~/.local/state/token-cost/deliveries.json` (0600, flock) plus the Resend `Idempotency-Key`.
+   `~/.local/state/token-cost/deliveries.json` (0600, flock) plus the Resend `Idempotency-Key`. An `uncertain` send
+   (timeout, dropped connection) is searched for in Gmail before any retry and never re-sent blind; a `failed` send
+   (Resend refused) is retried under a new attempt key. The next morning's run retries any earlier day in the
+   correction window whose email failed or is uncertain, before sending its own.
 
 ## Run it by hand
 

@@ -245,3 +245,177 @@ def test_send_is_idempotent_per_day_and_recipient(monkeypatch, tmp_path):
     assert len(calls) == 1
     assert calls[0].get_header("Idempotency-key") == "token-cost-2026-12-08-jaradd@gmail.com"
     assert (tmp_path / "state/deliveries.json").stat().st_mode & 0o777 == 0o600
+
+
+# --- round 2: categories, PM + directors, corrections, delivery recovery -----------------------------------
+
+
+def test_new_workflows_and_signatures():
+    assert tc.workflow("bloodbank", "The nightly test suite failed on main at 03:00") == "ci-failure"
+    assert tc.workflow("bloodbank", "Coordination request from holocene-pm, not an order") == "coordination"
+    assert tc.workflow("bloodbank", "[coordinator] intake") == "coordination"
+    assert tc.workflow("bloodbank", "TOLT-12 owner-boundary recovery coordination request (not a dispatch)") == "coordination"
+    assert tc.workflow("bloodbank", "OWNER CORRECTION — Foundry must use the old path") == "owner-directive"
+    assert tc.workflow("bloodbank", "Operator Jarad explicitly asked Peter to look") == "owner-directive"
+    assert tc.workflow("tool", "# Gruvato PM — continuous loop") == "tool-pass"
+    assert tc.workflow("local", "") == "interactive" and tc.workflow("desktop", "") == "interactive"
+    assert set(tc.WORKFLOW_LABEL) == set(tc.WORKFLOWS) and set(tc.UNCLASSIFIED) <= set(tc.WORKFLOWS)
+    sig = tc.signature("Own game-scope POOL-12 and POOL-13 in the\nnext 48 hours please")
+    assert sig == "Own game-scope REF and REF in" and "POOL" not in sig
+    assert tc.signature("") == "(no user message)"
+
+
+def _day_facts(rows):
+    f = tc.DayFacts()
+    for (profile, wf, source, child, ticket, trigger), (i, calls) in rows.items():
+        k = f.facts[(profile, wf, source, child, ticket, trigger)]
+        k[0] += i; k[2] += calls; k[3].add(f"{profile}-{wf}-{child}")
+    return f
+
+
+def test_pm_total_counts_directors_and_heavy_pass_still_sees_them():
+    desks = {"heyma-pm": {"class": "pm", "project": "heyma", "role": "pm"},
+             "steve-jobs": {"class": "director", "project": "steve-jobs", "role": "director"},
+             "penny": {"class": "specialist", "project": "penny", "role": ""}}
+    f = _day_facts({("heyma-pm", "dispatch", "bloodbank", False, "HEYMA-1", None): (50e6, 10),
+                    ("heyma-pm", "dispatch", "bloodbank", True, "HEYMA-1", None): (30e6, 10),
+                    ("steve-jobs", "oneshot-pass", "oneshot", False, None, None): (25e6, 5),
+                    ("penny", "oneshot-pass", "oneshot", False, None, None): (21e6, 5)})
+    f.sigs[("bloodbank-other", "bloodbank", "Own game-scope REF")] = [30e6, {"a", "b"}]
+    v = td.build_views("2026-12-08", f, desks, {}, {}, None, [], None)
+    assert v["pm"]["total"] == 105_000_000 and v["pm"]["by_class"] == {"pm": 80_000_000, "director": 25_000_000}
+    assert {p["profile"] for p in v["pm"]["projects"]} == {"heyma-pm", "steve-jobs"}
+    assert [s["profile"] for s in v["specialists"]] == ["penny"]
+    director = next(p for p in v["pm"]["projects"] if p["profile"] == "steve-jobs")
+    assert director["label"] == "steve-jobs" and director["workflows"]["oneshot-pass"] == 25_000_000
+    snap = {"date": "2026-12-08", "totals": v["totals"], "pm": v["pm"], "specialists": v["specialists"], "triage": v["triage"],
+            "preamble": v["preamble"], "scheduled": v["scheduled"], "unclassified": v["unclassified"], "allowance": None}
+    acts = td.actions_for(snap, {"anomalies": []})
+    heavy = {a["owner"] for a in acts if a["rule"] == "heavy-pass"}
+    assert heavy == {"steve-jobs", "penny"}
+    un = [a for a in acts if a["rule"] == "unclassified"][0]
+    assert "Own game-scope" not in un["action"] and "Own game-scope" in un["action_private"]
+
+
+def test_trend_line_says_what_it_compares():
+    t = {"value": 333.5e6, "rolling7": 293.3e6, "wow": -0.77, "same_day_last_week": 833e6, "dow": -0.6}
+    line = tr.trend_line("Hermes total", t)
+    assert "same day last week 833.0M (-60%)" in line and "last 7 days -77% vs the 7 days before" in line
+    assert "week over week" not in line
+
+
+def _snap(day, total, wf, delivery=None, rev=1, provisional=True):
+    return {"schema": td.SCHEMA, "date": day, "totals": {"hermes_input": total}, "pm": {"total": 0},
+            "workflows": [{"key": k, "input": v} for k, v in wf.items()],
+            "basis": {"revision": rev, "provisional": provisional}, "delivery": delivery}
+
+
+def test_correction_notes_only_material_moves_against_what_was_seen():
+    seen = {"revision": 3, "hermes_input": 100, "workflows": {"dispatch": 69, "bloodbank-other": 24, "triage": 7}, "pm": 0}
+    s = _snap("2026-12-08", 100, {"dispatch": 91, "bloodbank-other": 2, "triage": 7}, {"sent": True, "sent_view": seen}, rev=14)
+    c = td.correction_of(s)
+    assert c and c["from_revision"] == 3 and c["to_revision"] == 14
+    assert any(x.startswith("Dispatch / implementation 69% → 91%") for x in c["changes"])
+    s["delivery"]["seen_view"] = c["view"]                 # noted once; the same numbers are not noted again
+    assert td.correction_of(s) is None
+    assert td.correction_of(_snap("2026-12-08", 100, {"dispatch": 91}, None)) is None   # never emailed
+
+
+def test_rebuild_span_covers_provisional_and_missing_days(tmp_path):
+    def put(day, provisional):
+        (tmp_path / f"{day}.json").write_text(__import__("json").dumps(_snap(day, 1, {}, provisional=provisional)))
+    for d in range(1, 8):
+        put(f"2026-12-0{d}", provisional=d >= 3)
+    span = td.rebuild_span(date(2026, 12, 8), tmp_path)
+    assert span[0] == date(2026, 12, 3) and span[-1] == date(2026, 12, 8) and len(span) == 6
+    (tmp_path / "2026-12-02.json").unlink()                 # a missed day inside the window is filled in
+    assert td.rebuild_span(date(2026, 12, 8), tmp_path)[0] == date(2026, 12, 2)
+
+
+def test_save_bump_false_keeps_revision_and_mode(tmp_path):
+    s = _snap("2026-12-08", 1, {})
+    s.update({"scheduled": {"candybar_tokens": 0}, "coverage": {"hermes": {"complete": True}}})
+    td.save(s, tmp_path)
+    td.save(s, tmp_path)
+    assert td.load("2026-12-08", tmp_path)["basis"]["revision"] == 2
+    td.save(s, tmp_path, bump=False)
+    assert td.load("2026-12-08", tmp_path)["basis"]["revision"] == 2
+    assert (tmp_path / "2026-12-08.json").stat().st_mode & 0o777 == td.SNAPSHOT_MODE
+
+
+class _Resp:
+    def __init__(self, body=b'{"id": "abc"}'): self.body = body
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+    def read(self): return self.body
+
+
+def _send_env(monkeypatch, tmp_path):
+    monkeypatch.setattr(td, "Journal", functools.partial(td.Journal, tmp_path / "state"))
+    monkeypatch.setattr(tdl, "resend_key", lambda: "k")
+    monkeypatch.setattr(tr, "email_html", lambda *a: "<p>x</p>")
+    monkeypatch.setattr(tr, "text_summary", lambda s: "x")
+    monkeypatch.setattr(tr, "report_links", lambda s: {})
+    return {"date": "2026-12-08", "generation": "g1", "totals": {"hermes_input": 1}, "analysis": {"anomalies": []}}
+
+
+def test_uncertain_send_looks_in_gmail_before_sending_again(monkeypatch, tmp_path):
+    snap = _send_env(monkeypatch, tmp_path)
+    calls = []
+
+    def boom(req, timeout=0):
+        calls.append(req)
+        raise OSError("timed out")
+
+    monkeypatch.setattr(tdl.urllib.request, "urlopen", boom)
+    assert tdl.send(snap, _bundle(tmp_path))["state"] == "uncertain"
+    # Gmail cannot be asked: never re-sent blind
+    monkeypatch.setattr(tdl, "gmail_has", lambda d, t: None)
+    assert tdl.send(snap, _bundle(tmp_path))["sent"] is False and len(calls) == 1
+    # Gmail has it: recorded as sent, nothing posted
+    monkeypatch.setattr(tdl, "gmail_has", lambda d, t: True)
+    rec = tdl.send(snap, _bundle(tmp_path))
+    assert rec["state"] == "sent" and rec["recovered"] and len(calls) == 1
+
+
+def test_uncertain_not_in_gmail_resends_with_same_key_failed_gets_new_attempt(monkeypatch, tmp_path):
+    snap = _send_env(monkeypatch, tmp_path)
+    keys = []
+
+    def flaky(req, timeout=0):
+        keys.append(req.get_header("Idempotency-key"))
+        if len(keys) == 1:
+            raise OSError("reset")
+        if len(keys) == 2:
+            raise tdl.urllib.error.HTTPError(req.full_url, 429, "slow down", {}, __import__("io").BytesIO(b"{}"))
+        return _Resp()
+
+    monkeypatch.setattr(tdl.urllib.request, "urlopen", flaky)
+    monkeypatch.setattr(tdl, "gmail_has", lambda d, t: False)
+    assert tdl.send(snap, _bundle(tmp_path))["state"] == "uncertain"
+    assert tdl.send(snap, _bundle(tmp_path))["state"] == "failed"
+    rec = tdl.send(snap, _bundle(tmp_path), view={"revision": 1})
+    assert rec["state"] == "sent" and rec["sent_view"] == {"revision": 1}
+    base = "token-cost-2026-12-08-jaradd@gmail.com"
+    assert keys == [base, base, base + "-a2"]
+
+
+def test_page_never_carries_signature_text(tmp_path):
+    snap = {"unclassified": {"input": 30e6, "share": 0.2, "signatures": [
+        {"workflow": "bloodbank-other", "source": "bloodbank", "signature": "Secret owner words here", "id": "abcd1234",
+         "input": 30e6, "sessions": 2}]}}
+    mail = [c for c in tr.charts_for(_full_snap(snap), []) if c.key == "unclassified"][0]
+    assert "Secret owner words" in mail.svg
+    assert "Secret owner words" not in mail.for_page().svg and "abcd1234" in mail.for_page().svg
+
+
+def _full_snap(extra):
+    s = {"date": "2026-12-08", "totals": {"hermes_input": 100e6}, "workflows": [],
+         "scheduled": {"jobs": [], "candybar_tokens": 0, "unmetered": [], "hermes_cron": []},
+         "pm": {"desks_active": 0, "total": 0, "share": 0, "by_source": {}, "top": [], "projects": [], "child_share": 0},
+         "triage": {"n": 0, "mean": None, "median": None, "p90": None, "retried": 0, "tickets": []},
+         "dispatch": {"n": 0, "mean": None, "median": None, "tickets": []}, "specialists": [],
+         "crank": {"sessions": 0, "input": 0, "per_fire": None, "by_profile": []}, "interactive": [], "aux": [],
+         "gateway": {}, "allowance": {}}
+    s.update(extra)
+    return s
