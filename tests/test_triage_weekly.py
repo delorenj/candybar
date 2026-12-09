@@ -62,9 +62,9 @@ def test_dedup_boundaries_unknown_and_replay(tmp_path, monkeypatch):
     path.write_text('\n'.join(json.dumps(r) for r in reversed(records)) + '\n')
     assert weekly_triage(tmp_path, START.timestamp(), END.timestamp()) == first
     assert first['runs'] == 4
-    assert first['input_tokens'] == 150
+    assert first['input_tokens'] == 140
     assert first['measured_runs'] == 2 and first['unknown_runs'] == 2
-    assert first['mean_input_tokens'] == 75
+    assert first['mean_input_tokens'] == 70
     assert first['sized']['runs'] == 3
     assert first['coverage']['duplicate_receipt_runs'] == 2
     a = sweep(home=tmp_path, now=END.timestamp(), rows=[], gateway={})
@@ -85,6 +85,68 @@ def test_session_fallback_and_unavailable_receipts(tmp_path):
     report = weekly_triage(tmp_path, START.timestamp(), END.timestamp(), path)
     assert report['runs'] == 3 and report['input_tokens'] == 140
     assert report['by_source']['sized_session_fallback']['input_tokens'] == 90
+
+
+def test_unverified_receipt_usage_and_verified_zero(tmp_path):
+    database(tmp_path)
+    path = tmp_path / 'receipts'
+    path.write_text(json.dumps(receipt(START, 'missing', 'nonce2', {
+        'input_side': 0, 'total': 0, 'source': 'sessions', 'calls': 1})) + '\n' +
+        json.dumps(receipt(START, 'absent', 'absent', {'input_side': 0, 'total': 0})) + '\n')
+    report = weekly_triage(tmp_path, START.timestamp(), END.timestamp(), path)
+    assert report['runs'] == 4 and report['unknown_runs'] == 2
+    con = sqlite3.connect(tmp_path / 'profiles' / 'pm' / 'state.db')
+    con.execute("update sessions set input_tokens=0 where id='missing'")
+    con.commit()
+    con.close()
+    report = weekly_triage(tmp_path, START.timestamp(), END.timestamp(), path)
+    assert report['measured_runs'] == 3 and report['unknown_runs'] == 1
+    assert report['input_tokens'] == 140
+
+
+def test_conflict_and_time_attribution_are_order_independent(tmp_path):
+    path = tmp_path / 'receipts'
+    one = receipt(START - timedelta(seconds=1), 's', 'n', {'input_side': 100, 'total': 110})
+    two = receipt(START, 's', 'n', {'input_side': 200, 'total': 210})
+    def report(records):
+        path.write_text(''.join(json.dumps(r) + '\n' for r in records))
+        return weekly_triage(tmp_path, START.timestamp(), END.timestamp(), path)
+    a = report([one, two])
+    assert a == report([two, one])
+    assert a['runs'] == 0
+    assert a['coverage']['conflicting_usage_versions'] == 1
+    assert a['coverage']['conflicting_timestamps'] == 1
+    one['ts'] = stamp(START)
+    two['ts'] = stamp(END)
+    a = report([one, two])
+    assert a == report([two, one])
+    assert a['runs'] == 1 and a['unknown_runs'] == 1 and a['input_tokens'] is None
+
+
+def test_preflight_excluded_but_launched_failure_counted(tmp_path):
+    path = tmp_path / 'receipts'
+    planned = receipt(START, None, None, None)
+    planned.update(outcome='failed', error_code='route_unavailable')
+    planned['runs'] = [{'size': 'S', 'route': 'x', 'token_budget': 100}]
+    launched = receipt(START, None, None, None)
+    launched.update(outcome='failed', error_code='model_failed')
+    launched['runs'][0]['exit'] = 1
+    path.write_text(''.join(json.dumps(r) + '\n' for r in (planned, launched)))
+    result = weekly_triage(tmp_path, START.timestamp(), END.timestamp(), path)
+    assert result['runs'] == 1 and result['unknown_runs'] == 1
+    assert result['coverage']['receipts']['preflight_records'] == 1
+
+
+def test_same_nonce_distinct_sessions_not_suppressed(tmp_path):
+    database(tmp_path)
+    con = sqlite3.connect(tmp_path / 'profiles' / 'pm' / 'state.db')
+    con.execute("update messages set content=replace(content, 'nonce2', 'nonce1') where session_id='missing'")
+    con.commit()
+    con.close()
+    path = tmp_path / 'receipts'
+    path.write_text(json.dumps(receipt(START, 'session1', 'nonce1', None)) + '\n')
+    result = weekly_triage(tmp_path, START.timestamp(), END.timestamp(), path)
+    assert result['runs'] == 3 and result['coverage']['ambiguous_nonces'] == 1
 
 
 def test_real_cli_with_local_registry_and_receipt(tmp_path):
@@ -119,7 +181,30 @@ def test_real_cli_with_local_registry_and_receipt(tmp_path):
         one = subprocess.run(argv, env=env, text=True, capture_output=True, check=True)
         two = subprocess.run(argv, env=env, text=True, capture_output=True, check=True)
         assert json.loads(one.stdout) == json.loads(two.stdout)
-        assert json.loads(one.stdout)['triage_weekly']['input_tokens'] == 150
+        assert json.loads(one.stdout)['triage_weekly']['input_tokens'] == 140
+        receipt_file = state / 'receipts.jsonl'
+        masked = receipt(START, 'missing', 'nonce2', {'input_side': 0, 'total': 0, 'source': 'sessions', 'calls': 1})
+        first = receipt(START, 'session1', 'nonce1', {'input_side': 100, 'total': 110})
+        changed = receipt(START + timedelta(seconds=1), 'session1', 'nonce1', {'input_side': 200, 'total': 210})
+        preflight = receipt(START, None, None, None)
+        preflight.update(outcome='failed', error_code='route_unavailable')
+        preflight['runs'] = [{'size': 'S', 'route': 'x'}]
+        receipt_file.write_text(''.join(json.dumps(r) + '\n' for r in (masked, first, changed, preflight)))
+        actual = json.loads(subprocess.run(argv, env=env, text=True, capture_output=True, check=True).stdout)
+        weekly = actual['triage_weekly']
+        assert weekly['runs'] == 3 and weekly['unknown_runs'] == 2 and weekly['input_tokens'] == 50
+        assert weekly['coverage']['conflicting_usage_versions'] == 1
+        assert weekly['coverage']['receipts']['preflight_records'] == 1
+        malformed = receipt(START, 'broken', 'broken', {'input_side': 'nonsense', 'total': float('nan')})
+        receipt_file.write_text(json.dumps(malformed) + '\n')
+        bad = json.loads(subprocess.run(argv, env=env, text=True, capture_output=True, check=True).stdout)
+        assert bad['sized_triage']['available'] is False
+        assert bad['triage_weekly']['coverage']['receipts']['invalid_usage_records'] == 1
+        db = tmp_path / 'profiles' / 'pm' / 'state.db'
+        db.write_bytes(b'not a sqlite database')
+        markdown = subprocess.run(argv[:-1], env=env, text=True, capture_output=True, check=True).stdout
+        assert 'Session databases unavailable:' in markdown and 'DatabaseError' in markdown
+        assert 'invalid usage records 1' in markdown
     finally:
         server.shutdown()
         thread.join()

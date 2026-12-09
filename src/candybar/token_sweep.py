@@ -312,12 +312,18 @@ def sweep(base: str = DEFAULT_BASE, home: Path = Path.home() / ".hermes", days: 
             findings.append({"rule": "shared-gateway-key", "subject": c["name"], "severity": "info",
                              "detail": f"one key carries {int(c['share'] * 100)}% of gateway requests ({c['requests']}): "
                                        "profiles sharing it cannot be told apart (FLUME-133)"})
-    sized = sized_triage(since, now)
+    triage = weekly_triage(home, since, now)
+    try:
+        if triage['coverage']['receipts'].get('invalid_usage_records'):
+            raise ValueError('invalid receipt usage')
+        sized = sized_triage(since, now)
+    except (ValueError, TypeError, OverflowError) as exc:
+        sized = {"available": False, "reason": f"invalid receipt data: {type(exc).__name__}",
+                 "runs": None, "tokens": None, "by_size": {}}
     for size, v in (sized.get("by_size") or {}).items():
         if v["over_budget"]:
             findings.append({"rule": "triage-over-budget", "subject": f"sized-triage:{size}", "severity": "warn",
                              "detail": f"{v['over_budget']} of {v['runs']} {size} triage run(s) hit the {m(v['budget'])} budget"})
-    triage = weekly_triage(home, since, now)
     return {"generated": datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "window_days": days,
             "window": {"start": datetime.fromtimestamp(since, timezone.utc).isoformat(),
                        "end": datetime.fromtimestamp(now, timezone.utc).isoformat(), "timezone": "UTC", "bounds": "[start,end)"},
@@ -409,6 +415,15 @@ def render(report: dict, previous: dict | None) -> str:
     for name, v in [("sized (subset)", tw.get("sized") or {})] + list((tw.get("by_source") or {}).items()):
         lines.append(f"| {name} | {v.get('runs', 0)} | {v.get('measured_runs', 0)} | {v.get('unknown_runs', 0)} | "
                      f"{m(v.get('input_tokens'))} | {m(v.get('mean_input_tokens'))} |")
+    cov = tw.get('coverage') or {}
+    rc = cov.get('receipts') or {}
+    lines += ["", f"Source coverage: receipts {'available' if rc.get('available') else 'unavailable: ' + str(rc.get('reason') or 'unknown')}; "
+              f"invalid lines {rc.get('invalid_lines', 0)}, invalid usage records {rc.get('invalid_usage_records', 0)}, "
+              f"preflight-only records {rc.get('preflight_records', 0)}. "
+              f"Conflicting usage groups {cov.get('conflicting_usage_versions', 0)}, timestamp groups {cov.get('conflicting_timestamps', 0)}, "
+              f"ambiguous nonces {cov.get('ambiguous_nonces', 0)}."]
+    if cov.get('session_errors'):
+        lines.append('Session databases unavailable: ' + '; '.join(cov['session_errors']))
     lines += ["", "Sized and source rows overlap. Missing usage is excluded, not zero; runtime retry coverage is unknown."]
     st = report.get("sized_triage") or {}
     lines += ["", "## Sized triage runs (legacy receipt episodes; input + cache + output; not additive)", ""]

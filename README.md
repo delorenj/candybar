@@ -939,21 +939,29 @@ historical data, so fixed-window repeatability requires unchanged inputs.
 
 Count individual model runs, not ticket keys or receipt episodes: escalation runs
 and distinct retry nonces remain separate. Join receipt versions by explicit
-`(profile, session_id)` or `(profile, nonce)` including transitive links; with
-neither, only identical receipt/run payloads deduplicate. A receipt with input
-usage wins over its session, then one with a total; ties use the canonical payload
-hash, not input order. If receipt usage is absent, a linked session supplies the
-input-side value; otherwise retain the run as unknown. Unmatched triage sessions
-are included. Receipt files missing, malformed rows and unreadable session DBs
-are reported in coverage. Runs absent from both sources cannot be counted, and
-runtime retries remain unknown (33GOD-175 is not assumed landed).
+`(profile, session_id)` or unambiguous `(profile, nonce)` including transitive links;
+a nonce attached to multiple sessions is ambiguous and does not merge them.
+With neither identifier, only identical receipt/run payloads deduplicate. Earliest
+receipt episode timestamp owns attribution regardless of input order; differing
+version timestamps are flagged. Incompatible numeric input or total values for the same
+identity make the run unknown, even with a matching session, and are flagged.
+Receipt numeric aggregates alone are not evidence of completeness: the producer
+coalesces null components. For nonconflicting receipts use a uniquely linked
+session's fully populated input/cache components as a root-session measurement,
+otherwise unknown; unmatched triage sessions are included. A route-unavailable
+planning entry with no launch evidence is excluded and counted separately;
+launched failures remain runs. Receipt files missing, malformed rows and unreadable
+session DBs are shown in JSON and Markdown coverage. Malformed numeric receipt
+usage makes the legacy sized diagnostic unavailable without blocking the weekly
+view. Runs absent from both sources cannot be counted, and runtime retries remain
+unknown (33GOD-175 is not assumed landed).
 
-The common metric is observed input + cache-read + cache-write. A missing input
-or cache component in a session, or missing receipt `input_side`, is unknown,
+The common metric is observed root-session input + cache-read + cache-write. A
+missing input or cache component, or an uncorroborated receipt, is unknown,
 not zero. Totals sum measured runs only and are null when none are measured;
-means divide by measured runs, not all observed runs. Receipt values may include
-auxiliary/child usage, whereas session fallback may not: these are observed
-estimates, not complete billing or retry accounting. The sized contribution is
+means divide by measured runs, not all observed runs. Root-session values may
+exclude auxiliary/child usage: these are observed estimates, not complete billing
+or retry accounting. The sized contribution is
 a subset; source breakdowns partition the aggregate and must not be added to the
 subset. The preexisting fleet input-only totals, Candybar self-reports, gateway
 output-only data and legacy receipt input+output totals overlap and are not

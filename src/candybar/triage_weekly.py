@@ -55,12 +55,12 @@ def _read_sessions(home, start, end):
     return rows, errors
 
 
-def _receipt_rows(path):
+def _receipt_rows(path, start, end):
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except OSError as exc:
         return [], {"available": False, "reason": f"{type(exc).__name__}: {exc}", "invalid_lines": 0}
-    rows, invalid = [], 0
+    rows, invalid, preflight, invalid_usage = [], 0, 0, 0
     for line in lines:
         try:
             rec = json.loads(line)
@@ -81,17 +81,26 @@ def _receipt_rows(path):
             profile = str(rec.get("profile") or "")
             session = str(run.get("session_id") or "")
             nonce = str(run.get("nonce") or "")
+            if (rec.get("error_code") == "route_unavailable" and not session and not nonce
+                    and not any(k in run for k in ("exit", "wall_ms", "killed", "tokens"))):
+                preflight += int(start <= _stamp(rec["ts"]) < end)
+                continue
             # No ticket-level collapse: anonymous versions only deduplicate byte-identical payloads.
             digest = hashlib.sha256(json.dumps([rec, index], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
             key = ("session", profile, session) if session else (("nonce", profile, nonce) if nonce else ("payload", digest))
             tok = run.get("tokens") if isinstance(run.get("tokens"), dict) else {}
+            if start <= _stamp(rec['ts']) < end and any(
+                k in tok and tok[k] is not None and _number(tok[k]) is None for k in ('input_side', 'total')
+            ):
+                invalid_usage += 1
             rows.append({"key": key, "profile": profile, "session": session, "nonce": nonce, "at": _stamp(rec["ts"]),
                          "source": "sized_receipt", "size": run.get("size") or rec.get("size"),
                          "sized": True, "tokens": _number(tok.get("input_side")),
                          "total": _number(tok.get("total")), "budget": _number(run.get("token_budget")),
                          "over_budget": run.get("over_budget"), "outcome": rec.get("outcome"),
                          "ticket": rec.get("key"), "digest": digest})
-    return rows, {"available": True, "reason": None, "invalid_lines": invalid}
+    return rows, {"available": True, "reason": None, "invalid_lines": invalid, "preflight_records": preflight,
+                  "invalid_usage_records": invalid_usage}
 
 
 def _summary(rows):
@@ -103,7 +112,12 @@ def _summary(rows):
 
 def weekly_triage(home: Path, start: float, end: float, path: Path | None = None) -> dict:
     """Reconcile known model runs, not ticket episodes; unknown identity never merges by ticket."""
-    receipts, coverage = _receipt_rows(path or triage_receipts_path())
+    receipts, coverage = _receipt_rows(path or triage_receipts_path(), start, end)
+    sessions, errors = _read_sessions(home, start, end)
+    nonce_sessions = defaultdict(set)
+    for r in receipts + sessions:
+        if r['profile'] and r['nonce'] and r['session']:
+            nonce_sessions[(r['profile'], r['nonce'])].add(r['session'])
     # Union only explicit identifiers. A version can add a session ID to a known nonce.
     parents = list(range(len(receipts)))
     def root(i):
@@ -116,7 +130,7 @@ def weekly_triage(home: Path, start: float, end: float, path: Path | None = None
         ids = [("payload", r["digest"])]
         if r["profile"] and r["session"]:
             ids.append(("session", r["profile"], r["session"]))
-        if r["profile"] and r["nonce"]:
+        if r["profile"] and r["nonce"] and len(nonce_sessions[(r['profile'], r['nonce'])]) <= 1:
             ids.append(("nonce", r["profile"], r["nonce"]))
         for identity in ids:
             if identity in aliases:
@@ -126,23 +140,31 @@ def weekly_triage(home: Path, start: float, end: float, path: Path | None = None
     groups = defaultdict(list)
     for i, r in enumerate(receipts):
         groups[root(i)].append(r)
-    # Never select a different version according to file order.
-    receipt_rows = [max(group, key=lambda r: (r["tokens"] is not None, r["total"] is not None, r["digest"]))
-                    for group in groups.values()]
     linked = {(r["profile"], r["session"]) for r in receipts if r["profile"] and r["session"]}
-    nonces = {(r["profile"], r["nonce"]) for r in receipts if r["profile"] and r["nonce"]}
-    sessions, errors = _read_sessions(home, start, end)
+    nonces = {(r["profile"], r["nonce"]) for r in receipts if r["profile"] and r["nonce"]
+              and len(nonce_sessions[(r['profile'], r['nonce'])]) <= 1}
     session_map = {(r["profile"], r["session"]): r for r in sessions}
-    nonce_map = {(r["profile"], r["nonce"]): r for r in sessions if r["nonce"]}
+    nonce_map = {(r["profile"], r["nonce"]): r for r in sessions if r["nonce"]
+                 and len(nonce_sessions[(r['profile'], r['nonce'])]) == 1}
+    receipt_rows, conflicts, timestamp_conflicts = [], 0, 0
     for group in groups.values():
-        chosen = max(group, key=lambda r: (r["tokens"] is not None, r["total"] is not None, r["digest"]))
-        if chosen["tokens"] is None:
-            matches = [session_map.get((r["profile"], r["session"])) or nonce_map.get((r["profile"], r["nonce"]))
+        # Earliest episode time is stable under reordering; conflicting times remain visible.
+        chosen = dict(min(group, key=lambda r: (r['at'], r['digest'])))
+        values = {r['tokens'] for r in group if r['tokens'] is not None}
+        totals = {r['total'] for r in group if r['total'] is not None}
+        conflict = len(values) > 1 or len(totals) > 1
+        conflicts += int(conflict and any(start <= r['at'] < end for r in group))
+        timestamp_conflicts += int(len({r['at'] for r in group}) > 1 and
+                                   any(start <= r['at'] < end for r in group))
+        chosen['tokens'] = None
+        if not conflict:
+            matches = [session_map.get((r['profile'], r['session'])) or nonce_map.get((r['profile'], r['nonce']))
                        for r in group]
-            matches = [s for s in matches if s is not None and s["tokens"] is not None]
-            if matches:
-                chosen["tokens"] = min(matches, key=lambda s: s["session"])["tokens"]
-                chosen["source"] = "sized_session_fallback"
+            matches = {s['session']: s for s in matches if s is not None and s['tokens'] is not None}
+            if len(matches) == 1:
+                chosen['tokens'] = next(iter(matches.values()))['tokens']
+                chosen['source'] = 'sized_session_fallback'
+        receipt_rows.append(chosen)
     rows = [r for r in receipt_rows if start <= r["at"] < end]
     rows += [r for r in sessions if (r["profile"], r["session"]) not in linked
              and (r["profile"], r["nonce"]) not in nonces]
@@ -157,4 +179,6 @@ def weekly_triage(home: Path, start: float, end: float, path: Path | None = None
             "by_size": {k: _summary(v) for k, v in sorted(sizes.items())},
             "coverage": {"receipts": coverage, "session_errors": errors,
                          "duplicate_receipt_runs": len(receipts) - len(receipt_rows),
+                         "conflicting_usage_versions": conflicts, "conflicting_timestamps": timestamp_conflicts,
+                         "ambiguous_nonces": sum(len(ids) > 1 for ids in nonce_sessions.values()),
                          "runtime_retries": "unknown: not fully observable in current producer"}}
