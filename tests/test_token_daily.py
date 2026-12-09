@@ -613,3 +613,19 @@ def test_share_shift_down_is_said_as_a_drop():
                                           scheduled={"candybar_tokens": 0, "lint": [], "unmetered": [], "jobs": []}),
                                      {"anomalies": [down]}) if x["rule"] == "share-shift"]
     assert "intended change" in act[0]["action"]
+
+
+def test_journal_window_comes_from_the_shared_helper_and_live_config(tmp_path, monkeypatch):
+    import json as _json
+    from datetime import date as _date
+
+    from candybar import token_delivery as tdl
+
+    cfg = tmp_path / "report.json"
+    cfg.write_text(_json.dumps({"timezone": "America/New_York", "day_start_hour": 6,
+                                "day_start_from": "2026-12-09"}))
+    assert "before SKRILL-70" in tdl.journal_window(_date(2026, 12, 8), cfg)
+    bridge = tdl.journal_window(_date(2026, 12, 9), cfg)
+    assert "cutover day" in bridge and "same day as this report" not in bridge
+    assert "same day as this report" in tdl.journal_window(_date(2026, 12, 10), cfg)
+    assert tdl.journal_window(_date(2026, 12, 10), tmp_path / "missing.json").startswith("unknown")

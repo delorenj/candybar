@@ -550,6 +550,7 @@ def email_html(s: dict, charts: list[Chart], cids: dict, links: dict) -> str:
 <h1 style="font-size:20px;margin:0">Token cost · {esc(s['date'])}</h1>
 <p style="margin:2px 0 12px;color:{ink2};font-size:13px">06:00 {esc(s['date'])} to 05:59 next day (America/New_York). {link_html}</p>
 {('<p style="margin:0 0 12px;color:' + ink2 + ';font-size:12px">' + esc(dj.get('note')) + '</p>') if dj.get('note') else ''}
+{('<p style="margin:0 0 12px;color:' + ink2 + ';font-size:12px">The Dev Journal covers ' + esc(dj.get('window')) + '.</p>') if dj.get('window') else ''}
 <table role="presentation" style="border-collapse:separate;border-spacing:6px;width:100%"><tr>{tiles}</tr></table>
 <h2 style="font-size:17px;margin:24px 0 0">Where the tokens went</h2>
 {''.join(blocks)}

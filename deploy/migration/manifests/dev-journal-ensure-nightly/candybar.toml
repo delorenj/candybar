@@ -4,9 +4,10 @@
 # effects (generates and distributes a missed journal): first fire is the proof.
 [candybar]
 name = "dev-journal-ensure-nightly"
-description = "Recover a missed nightly Dev Journal at 06:15 Eastern (was dev-journal-ensure-nightly.timer)"
+description = "Recover a missed nightly Dev Journal at 06:50 Eastern (was dev-journal-ensure-nightly.timer)"
 tags = ["migrated", "dev-journal", "wave-7-15"]
-schedule = "15 6 * * *"
+# 06:50: after dev-journal-nightly (06:30) and before the 07:00 n8n deadline (SKRILL-70).
+schedule = "50 6 * * *"
 timezone = "America/New_York"
 
 [candybar.runner]

@@ -20,7 +20,9 @@ shared helper, `delonet-daily-report/scripts/report_window.py` (`window_for_date
 
 ## Schedule
 
-The job fires at 06:20 ET. `dev-journal-nightly` fires at 06:00 and takes about a minute, and `dev-journal-ensure-nightly` runs at 06:15.
+The job fires at 06:35 ET. `dev-journal-nightly` fires at 06:30 (30 minutes after the shared day closes, so late events land) and takes
+about a minute, and `dev-journal-ensure-nightly` runs at 06:50. Since SKRILL-70 the Dev Journal uses the same 06:00-05:59 day
+(`day_start_hour: 6`, cut over with `day_start_from` in `~/.config/delonet-daily-report/report.json`).
 `run --send` waits up to 20 minutes (`--wait-journal 1200`) for `Reports/<day>/dev-journal.md` so it can link the
 journal. If the journal never appears, the email goes out anyway and says so.
 

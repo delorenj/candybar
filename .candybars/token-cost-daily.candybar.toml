@@ -2,7 +2,7 @@
 name = "token-cost-daily"
 description = "Daily token-cost rollup for the 06:00-05:59 America/New_York day that just closed: per-category charts, trends, anomalies, watch list and actions. No LLM (0 model tokens). Waits for dev-journal-nightly, publishes the interactive page to s3.delo.sh, emails jaradd@gmail.com with inline charts. Data: ~/code/DeLoDocs/Reports/token-cost/"
 tags = ["observability", "tokens", "report", "daily"]
-schedule = "20 6 * * *"
+schedule = "35 6 * * *"
 timezone = "America/New_York"
 enabled = true
 

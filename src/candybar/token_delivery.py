@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import threading
 import time
@@ -29,6 +28,7 @@ import urllib.request
 from datetime import date
 from pathlib import Path
 
+from candybar import token_collect as tc
 from candybar import token_daily as td
 from candybar import token_render as tr
 
@@ -86,14 +86,7 @@ def dev_journal_link(day: date, wait_s: int = 0, poll_s: int = 30) -> dict:
     if not local.is_file():
         return {"url": None, "local": False, "on_github": False,
                 "note": f"The Dev Journal for {day} was not written by send time; see rollups status."}
-    window = "UTC calendar day (written before SKRILL-70)"
-    try:
-        head = local.read_text(encoding="utf-8", errors="replace")[:1500]
-        mm = re.search(r"^window: (.+)$", head, re.M)
-        if mm:
-            window = mm.group(1).strip()
-    except OSError:
-        pass
+    window = journal_window(day)
     on_github = False
     try:
         out = subprocess.run(["gh", "api", f"repos/delorenj/DeLoDocs/contents/{rel}", "--jq", ".sha"],
@@ -104,6 +97,32 @@ def dev_journal_link(day: date, wait_s: int = 0, poll_s: int = 30) -> dict:
     note = None if on_github else "The Dev Journal link works once the DeLoDocs autocommit pushes it (it was local-only at send time)."
     return {"url": url, "local": True, "on_github": on_github, "window": window, "note": note,
             "email_url": dev_journal_email(day)}
+
+
+DDR_CONFIG = Path(os.environ.get("DDR_CONFIG") or Path.home() / ".config/delonet-daily-report/report.json")
+#: Journals up to this date were generated before SKRILL-70: dev activity read the UTC calendar day.
+LAST_UTC_DAY_JOURNAL = date(2026, 12, 8)
+
+
+def journal_window(day: date, config_path: Path | None = None) -> str:
+    """What the Dev Journal for ``day`` covers, from the same helper and config the journal used.
+
+    ``report_bounds`` (delonet-daily-report/report_window.py) with the live ``report.json``: the
+    calendar day, the ``day_start_from`` cutover bridge, or 06:00-05:59 (the token-cost day).
+    """
+    if day <= LAST_UTC_DAY_JOURNAL:
+        return "UTC calendar day for dev activity, local calendar day for turn facts (written before SKRILL-70)"
+    try:
+        config = json.loads((config_path or DDR_CONFIG).read_text(encoding="utf-8"))
+        bounds = getattr(tc.window_module(), "report_bounds", None)
+        if bounds is None:
+            return "unknown (report_window.py has no report_bounds)"
+        start, end, span = bounds(day, config)
+    except (OSError, ValueError, RuntimeError) as exc:
+        return f"unknown ({type(exc).__name__})"
+    same = (start, end) == tc.report_window(day, str(config.get("timezone") or td.TZ))
+    stamp = f"{start:%Y-%m-%dT%H:%MZ} to {end:%Y-%m-%dT%H:%MZ}"
+    return f"{span} ({stamp}){', the same day as this report' if same else ''}"
 
 
 def dev_journal_email(day: date) -> str | None:
