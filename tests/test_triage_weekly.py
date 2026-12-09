@@ -8,6 +8,8 @@ import threading
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import pytest
+
 from candybar.token_sweep import sweep
 from candybar.triage_weekly import weekly_triage
 
@@ -149,6 +151,53 @@ def test_same_nonce_distinct_sessions_not_suppressed(tmp_path):
     assert result['runs'] == 3 and result['coverage']['ambiguous_nonces'] == 1
 
 
+@pytest.mark.parametrize('field', [
+    'receipt', 'ts', 'profile', 'key', 'size', 'mode', 'outcome', 'error_code', 'dry_run',
+    'tokens_total', 'calls_total', 'runs', 'run', 'run.session_id', 'run.nonce', 'run.size',
+    'run.token_budget', 'run.over_budget', 'run.tokens', 'run.tokens.input_side',
+    'run.tokens.output', 'run.tokens.total', 'run.tokens.calls',
+])
+@pytest.mark.parametrize('value', [None, False, 17, 'text', [], [1], {}, {'bad': 'shape'}])
+def test_sweep_receipt_shape_boundary(tmp_path, monkeypatch, field, value):
+    path = tmp_path / 'receipts.jsonl'
+    rec = receipt(START, 's', 'n', {'input_side': 10, 'total': 11})
+    if field == 'receipt':
+        rec = value
+    elif field == 'run':
+        rec['runs'] = [value]
+    elif field.startswith('run.tokens.'):
+        rec['runs'][0]['tokens'][field.split('.')[-1]] = value
+    elif field.startswith('run.'):
+        rec['runs'][0][field.split('.')[1]] = value
+    else:
+        rec[field] = value
+    path.write_text(json.dumps(rec) + '\n')
+    monkeypatch.setenv('TRIAGE_STATE_DIR', str(tmp_path))
+    result = sweep(home=tmp_path, now=END.timestamp(), rows=[], gateway={})
+    quality = result['triage_weekly']['coverage']['receipts']
+    assert result['totals']['hermes_tokens'] == 0
+    # All invalid shapes are made visible and cannot reach the legacy collector.
+    if quality.get('invalid_shape_records') or quality.get('invalid_lines'):
+        assert not result['sized_triage']['available']
+    if field == 'run.tokens' and value is not None and not isinstance(value, dict):
+        assert quality['invalid_shape_records'] == 1
+    if field == 'run.size' and value is not None and not isinstance(value, str):
+        assert quality['invalid_shape_records'] == 1
+
+
+def test_nonce_only_ambiguous_is_not_a_third_run(tmp_path):
+    database(tmp_path)
+    con = sqlite3.connect(tmp_path / 'profiles' / 'pm' / 'state.db')
+    con.execute("update messages set content=replace(content, 'nonce2', 'nonce1') where session_id='missing'")
+    con.commit()
+    con.close()
+    path = tmp_path / 'receipts'
+    path.write_text(json.dumps(receipt(START, None, 'nonce1', {'input_side': 100})) + '\n')
+    report = weekly_triage(tmp_path, START.timestamp(), END.timestamp(), path)
+    assert report['runs'] == 3 and report['sized']['runs'] == 2
+    assert report['coverage']['unresolved_identity_groups'] == 1
+
+
 def test_real_cli_with_local_registry_and_receipt(tmp_path):
     database(tmp_path)
     state = tmp_path / 'triage'
@@ -195,6 +244,25 @@ def test_real_cli_with_local_registry_and_receipt(tmp_path):
         assert weekly['runs'] == 3 and weekly['unknown_runs'] == 2 and weekly['input_tokens'] == 50
         assert weekly['coverage']['conflicting_usage_versions'] == 1
         assert weekly['coverage']['receipts']['preflight_records'] == 1
+        for field in ('tokens', 'size'):
+            for value in (None, False, 17, 'text', [], [1], {}, {'bad': 'shape'}):
+                shaped = receipt(START, 'session1', 'nonce1', {'input_side': 100})
+                shaped['runs'][0][field] = value
+                receipt_file.write_text(json.dumps(shaped) + '\n')
+                checked = json.loads(subprocess.run(argv, env=env, text=True, capture_output=True, check=True).stdout)
+                assert 'totals' in checked and 'triage_weekly' in checked
+                valid = value is None or isinstance(value, dict if field == 'tokens' else str)
+                if not valid:
+                    assert checked['triage_weekly']['coverage']['receipts']['invalid_shape_records'] == 1
+                    assert not checked['sized_triage']['available']
+        from copy import deepcopy
+        original = receipt(START, 'session1', 'nonce1', {'input_side': 100, 'total': 110})
+        alternate = deepcopy(original)
+        alternate['runs'][0]['tokens'] = [1]
+        receipt_file.write_text(''.join(json.dumps(r) + '\n' for r in (original, alternate)))
+        grouped = json.loads(subprocess.run(argv, env=env, text=True, capture_output=True, check=True).stdout)
+        assert grouped['triage_weekly']['coverage']['receipts']['invalid_shape_fields']['run.tokens'] == 1
+        assert grouped['triage_weekly']['runs'] == 3
         malformed = receipt(START, 'broken', 'broken', {'input_side': 'nonsense', 'total': float('nan')})
         receipt_file.write_text(json.dumps(malformed) + '\n')
         bad = json.loads(subprocess.run(argv, env=env, text=True, capture_output=True, check=True).stdout)

@@ -18,7 +18,7 @@ from candybar.token_collect import (
 
 
 def _number(value):
-    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 2**63 - 1 else None
 
 
 def _stamp(value):
@@ -55,52 +55,117 @@ def _read_sessions(home, start, end):
     return rows, errors
 
 
+def _valid_optional_string(value):
+    return value is None or isinstance(value, str)
+
+
+def _receipt_shape_errors(rec):
+    """Validate every receipt field consumed by either weekly or legacy reporting."""
+    errors = []
+    if not isinstance(rec, dict):
+        return ['receipt']
+    if not isinstance(rec.get('ts'), str) or _stamp(rec['ts']) is None:
+        errors.append('ts')
+    for name in ('profile', 'key', 'size', 'mode', 'outcome', 'error_code'):
+        if not _valid_optional_string(rec.get(name)):
+            errors.append(name)
+    if rec.get('dry_run') is not None and not isinstance(rec['dry_run'], bool):
+        errors.append('dry_run')
+    for name in ('tokens_total', 'calls_total'):
+        if rec.get(name) is not None and _number(rec[name]) is None:
+            errors.append(name)
+    runs = rec.get('runs')
+    if runs is not None and not isinstance(runs, list):
+        errors.append('runs')
+        return errors
+    for run in runs or []:
+        if not isinstance(run, dict):
+            errors.append('run')
+            continue
+        for name in ('session_id', 'nonce', 'size'):
+            if not _valid_optional_string(run.get(name)):
+                errors.append('run.' + name)
+        if run.get('token_budget') is not None and _number(run['token_budget']) is None:
+            errors.append('run.token_budget')
+        if run.get('over_budget') is not None and not isinstance(run['over_budget'], bool):
+            errors.append('run.over_budget')
+        tok = run.get('tokens')
+        if tok is not None and not isinstance(tok, dict):
+            errors.append('run.tokens')
+        elif isinstance(tok, dict):
+            for name in ('input_side', 'output', 'total', 'calls'):
+                if tok.get(name) is not None and _number(tok[name]) is None:
+                    errors.append('run.tokens.' + name)
+    return errors
+
+
 def _receipt_rows(path, start, end):
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         return [], {"available": False, "reason": f"{type(exc).__name__}: {exc}", "invalid_lines": 0}
-    rows, invalid, preflight, invalid_usage = [], 0, 0, 0
+    rows, invalid, preflight, invalid_usage, invalid_shapes = [], 0, 0, 0, 0
+    shape_fields = defaultdict(int)
     for line in lines:
         try:
             rec = json.loads(line)
-            if not isinstance(rec, dict) or _stamp(rec.get("ts")) is None:
-                raise ValueError("invalid receipt")
-            runs = rec.get("runs") or []
-            if not isinstance(runs, list):
-                raise TypeError("invalid runs")
-        except (ValueError, TypeError):
+        except (ValueError, RecursionError):
             invalid += 1
             continue
-        if rec.get("dry_run"):
+        problems = _receipt_shape_errors(rec)
+        if problems:
+            invalid_shapes += 1
+            for field in set(problems):
+                shape_fields[field] += 1
+            if any(field.startswith('run.tokens') for field in problems):
+                invalid_usage += 1
+        if not isinstance(rec, dict) or 'ts' in problems:
+            invalid += 1
+            continue
+        runs = rec.get('runs')
+        if runs is None:
+            runs = []
+        if not isinstance(runs, list):
+            invalid += 1
+            continue
+        if rec.get("dry_run") is True:
             continue
         for index, run in enumerate(runs):
             if not isinstance(run, dict):
                 invalid += 1
                 continue
-            profile = str(rec.get("profile") or "")
-            session = str(run.get("session_id") or "")
-            nonce = str(run.get("nonce") or "")
+            profile = rec.get('profile') if isinstance(rec.get('profile'), str) else ''
+            session = run.get('session_id') if isinstance(run.get('session_id'), str) else ''
+            nonce = run.get('nonce') if isinstance(run.get('nonce'), str) else ''
+            raw_size = run.get('size')
+            if raw_size is None or raw_size == '':
+                raw_size = rec.get('size')
+            size = raw_size if isinstance(raw_size, str) else None
             if (rec.get("error_code") == "route_unavailable" and not session and not nonce
                     and not any(k in run for k in ("exit", "wall_ms", "killed", "tokens"))):
                 preflight += int(start <= _stamp(rec["ts"]) < end)
                 continue
             # No ticket-level collapse: anonymous versions only deduplicate byte-identical payloads.
-            digest = hashlib.sha256(json.dumps([rec, index], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            try:
+                digest = hashlib.sha256(json.dumps([rec, index], sort_keys=True, separators=(",", ":"),
+                                                   ensure_ascii=True).encode()).hexdigest()
+            except (ValueError, RecursionError):
+                invalid += 1
+                continue
             key = ("session", profile, session) if session else (("nonce", profile, nonce) if nonce else ("payload", digest))
             tok = run.get("tokens") if isinstance(run.get("tokens"), dict) else {}
-            if start <= _stamp(rec['ts']) < end and any(
-                k in tok and tok[k] is not None and _number(tok[k]) is None for k in ('input_side', 'total')
-            ):
-                invalid_usage += 1
             rows.append({"key": key, "profile": profile, "session": session, "nonce": nonce, "at": _stamp(rec["ts"]),
-                         "source": "sized_receipt", "size": run.get("size") or rec.get("size"),
+                         "source": "sized_receipt", "size": size,
                          "sized": True, "tokens": _number(tok.get("input_side")),
                          "total": _number(tok.get("total")), "budget": _number(run.get("token_budget")),
                          "over_budget": run.get("over_budget"), "outcome": rec.get("outcome"),
-                         "ticket": rec.get("key"), "digest": digest})
+                         "ticket": rec.get("key"), "digest": digest,
+                         "invalid_identity": (not _valid_optional_string(rec.get('profile')) or
+                                              not _valid_optional_string(run.get('session_id')) or
+                                              not _valid_optional_string(run.get('nonce')))})
     return rows, {"available": True, "reason": None, "invalid_lines": invalid, "preflight_records": preflight,
-                  "invalid_usage_records": invalid_usage}
+                  "invalid_usage_records": invalid_usage, "invalid_shape_records": invalid_shapes,
+                  "invalid_shape_fields": dict(sorted(shape_fields.items()))}
 
 
 def _summary(rows):
@@ -118,6 +183,14 @@ def weekly_triage(home: Path, start: float, end: float, path: Path | None = None
     for r in receipts + sessions:
         if r['profile'] and r['nonce'] and r['session']:
             nonce_sessions[(r['profile'], r['nonce'])].add(r['session'])
+    unresolved, resolved = [], []
+    for r in receipts:
+        ambiguous = (not r['session'] and r['profile'] and r['nonce']
+                     and len(nonce_sessions[(r['profile'], r['nonce'])]) > 1)
+        (unresolved if r['invalid_identity'] or ambiguous else resolved).append(r)
+    receipts = resolved
+    unresolved_groups = {(r['profile'], r['nonce']) if r['profile'] and r['nonce'] else ('payload', r['digest'])
+                         for r in unresolved if start <= r['at'] < end}
     # Union only explicit identifiers. A version can add a session ID to a known nonce.
     parents = list(range(len(receipts)))
     def root(i):
@@ -181,4 +254,5 @@ def weekly_triage(home: Path, start: float, end: float, path: Path | None = None
                          "duplicate_receipt_runs": len(receipts) - len(receipt_rows),
                          "conflicting_usage_versions": conflicts, "conflicting_timestamps": timestamp_conflicts,
                          "ambiguous_nonces": sum(len(ids) > 1 for ids in nonce_sessions.values()),
+                         "unresolved_identity_groups": len(unresolved_groups),
                          "runtime_retries": "unknown: not fully observable in current producer"}}

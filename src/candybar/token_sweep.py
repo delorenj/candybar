@@ -314,10 +314,13 @@ def sweep(base: str = DEFAULT_BASE, home: Path = Path.home() / ".hermes", days: 
                                        "profiles sharing it cannot be told apart (FLUME-133)"})
     triage = weekly_triage(home, since, now)
     try:
-        if triage['coverage']['receipts'].get('invalid_usage_records'):
-            raise ValueError('invalid receipt usage')
+        receipt_quality = triage['coverage']['receipts']
+        if not receipt_quality.get('available'):
+            raise ValueError('receipt source unavailable')
+        if receipt_quality.get('invalid_shape_records') or receipt_quality.get('invalid_lines'):
+            raise ValueError('malformed receipt data')
         sized = sized_triage(since, now)
-    except (ValueError, TypeError, OverflowError) as exc:
+    except (ValueError, TypeError, OverflowError, AttributeError, KeyError, IndexError, UnicodeError, RecursionError) as exc:
         sized = {"available": False, "reason": f"invalid receipt data: {type(exc).__name__}",
                  "runs": None, "tokens": None, "by_size": {}}
     for size, v in (sized.get("by_size") or {}).items():
@@ -418,10 +421,12 @@ def render(report: dict, previous: dict | None) -> str:
     cov = tw.get('coverage') or {}
     rc = cov.get('receipts') or {}
     lines += ["", f"Source coverage: receipts {'available' if rc.get('available') else 'unavailable: ' + str(rc.get('reason') or 'unknown')}; "
-              f"invalid lines {rc.get('invalid_lines', 0)}, invalid usage records {rc.get('invalid_usage_records', 0)}, "
+              f"invalid lines {rc.get('invalid_lines', 0)}, invalid receipt shapes {rc.get('invalid_shape_records', 0)}, "
+              f"invalid usage records {rc.get('invalid_usage_records', 0)}, "
               f"preflight-only records {rc.get('preflight_records', 0)}. "
               f"Conflicting usage groups {cov.get('conflicting_usage_versions', 0)}, timestamp groups {cov.get('conflicting_timestamps', 0)}, "
-              f"ambiguous nonces {cov.get('ambiguous_nonces', 0)}."]
+              f"ambiguous nonces {cov.get('ambiguous_nonces', 0)}, unresolved identity groups "
+              f"{cov.get('unresolved_identity_groups', 0)} (excluded from runs)."]
     if cov.get('session_errors'):
         lines.append('Session databases unavailable: ' + '; '.join(cov['session_errors']))
     lines += ["", "Sized and source rows overlap. Missing usage is excluded, not zero; runtime retry coverage is unknown."]

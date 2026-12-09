@@ -941,6 +941,10 @@ Count individual model runs, not ticket keys or receipt episodes: escalation run
 and distinct retry nonces remain separate. Join receipt versions by explicit
 `(profile, session_id)` or unambiguous `(profile, nonce)` including transitive links;
 a nonce attached to multiple sessions is ambiguous and does not merge them.
+A nonce-only receipt with multiple candidate sessions (or malformed identity fields)
+is excluded from definite run counts and reported as an unresolved identity group;
+known distinct sessions remain counted. This makes counts a lower bound when
+identity cannot be resolved.
 With neither identifier, only identical receipt/run payloads deduplicate. Earliest
 receipt episode timestamp owns attribution regardless of input order; differing
 version timestamps are flagged. Incompatible numeric input or total values for the same
@@ -951,9 +955,12 @@ session's fully populated input/cache components as a root-session measurement,
 otherwise unknown; unmatched triage sessions are included. A route-unavailable
 planning entry with no launch evidence is excluded and counted separately;
 launched failures remain runs. Receipt files missing, malformed rows and unreadable
-session DBs are shown in JSON and Markdown coverage. Malformed numeric receipt
-usage makes the legacy sized diagnostic unavailable without blocking the weekly
-view. Runs absent from both sources cannot be counted, and runtime retries remain
+session DBs are shown in JSON and Markdown coverage. Receipt fields consumed by
+either view are shape-validated; malformed field names and record counts are
+reported and the legacy sized diagnostic is unavailable, without blocking the
+weekly view. Invalid sizes go to the unknown bucket; malformed identity fields
+are not used to create aliases. The diagnostic is conservatively unavailable for
+any malformed receipt in the file, even outside the requested window. Runs absent from both sources cannot be counted, and runtime retries remain
 unknown (33GOD-175 is not assumed landed).
 
 The common metric is observed root-session input + cache-read + cache-write. A
