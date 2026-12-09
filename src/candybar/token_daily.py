@@ -441,7 +441,8 @@ def owner_of(subject: str) -> str:
     if subject.startswith("wf:"):
         return {"wf:triage": "Krebs triage pipeline (33GOD-167)", "wf:dispatch": "the dispatched PM desks",
                 "wf:scheduled": "Candybar desk", "wf:crank": "crank (attention officer)",
-                "wf:interactive": "Jarad (chat)", "wf:oneshot-pass": "the specialists' pass owners"}.get(subject, "unassigned")
+                "wf:interactive": "Jarad (chat)", "wf:oneshot-pass": "the specialists' pass owners",
+                "wf:review": "Krebs review turns (krebs tick)", "wf:voice-memo": "the desks receiving voice memos"}.get(subject, "unassigned")
     return "unassigned"
 
 

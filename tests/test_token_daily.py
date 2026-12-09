@@ -65,6 +65,12 @@ def test_ticket_and_workflow_extraction():
     assert tc.workflow("bloodbank", "Krebs has just dispatched it to you") == "dispatch"
     assert tc.workflow("bloodbank", "a fresh thread on purpose") == "dispatch"
     assert tc.workflow("bloodbank", "something else") == "bloodbank-other"
+    # the pre-2026-11-14 name of the triage intake pass, Krebs review turns, voice memos
+    groom = 'Groom the ticket that was just created on the transcription-queue board: HEYMA-18 — "t".'
+    assert tc.workflow("bloodbank", groom) == "triage" and tc.ticket_ref(groom) == "HEYMA-18"
+    assert tc.workflow("bloodbank", 'Review turn from krebs tick. PJAN-9 — "t" on the pjangler board') == "review"
+    assert tc.workflow("bloodbank", "[Voice memo transcript - speech-to-text] hi") == "voice-memo"
+    assert set(tc.WORKFLOW_LABEL) == set(tc.WORKFLOWS)
     # a long title pushes the dispatch phrase past 200 characters (HEYMA-18, 2026-12-08)
     long = 'HEYMA-18 — "' + "x" * 260 + '" is on the heyma board and Krebs has just dispatched it to you: go'
     assert tc.workflow("bloodbank", long) == "dispatch" and tc.ticket_ref(long) == "HEYMA-18"

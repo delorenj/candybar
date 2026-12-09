@@ -50,12 +50,14 @@ ATTRIBUTION = ("request-time estimate: each Hermes session's recorded tokens are
 
 INTERACTIVE = {"telegram", "cli", "discord", "slack", "whatsapp", "signal", "api_server", "webhook", "matrix",
                "email", "sms", "homeassistant", "mattermost", "tui", "acp", "dingtalk", "feishu", "wecom"}
-WORKFLOWS = ["scheduled", "triage", "dispatch", "bloodbank-other", "crank", "oneshot-pass", "interactive",
-             "unlinked-subagent", "other"]
+WORKFLOWS = ["scheduled", "triage", "dispatch", "review", "voice-memo", "bloodbank-other", "crank", "oneshot-pass",
+             "interactive", "unlinked-subagent", "other"]
 WORKFLOW_LABEL = {
     "scheduled": "Scheduled (Hermes cron)",
     "triage": "Triage (bloodbank)",
     "dispatch": "Dispatch / implementation",
+    "review": "Review turns (Krebs tick)",
+    "voice-memo": "Voice memo intake",
     "bloodbank-other": "Other bloodbank events",
     "crank": "Crank officers",
     "oneshot-pass": "Oneshot passes",
@@ -66,7 +68,9 @@ WORKFLOW_LABEL = {
 # A Plane project identifier may start with a digit (33GOD-167); it needs at least one letter.
 _KEY = r"(?=[A-Z0-9]*[A-Z])[A-Z0-9]{2,12}-\d{1,6}"
 TICKET = re.compile(rf"\b({_KEY})\b")
-TRIAGE_HEAD = re.compile(rf"^Triage the ticket that just entered \S+ on the \S+ board: ({_KEY})")
+# "Groom the ticket that was just created ..." is the same intake pass under its name before 2026-11-14.
+TRIAGE_HEAD = re.compile(rf"^(?:Triage the ticket that just entered \S+|Groom the ticket that was just created) "
+                         rf"on the \S+ board: ({_KEY})")
 DISPATCH_HEAD = re.compile(rf"^({_KEY}) [—-]")
 # The dispatch phrase follows the ticket's full title, so it can sit well past 200 characters
 # (seen at 288 on 2026-12-08: HEYMA-18). FIRST_USER_CHARS is how much of the first message is read.
@@ -156,7 +160,7 @@ def desk(desks: dict[str, dict], profile: str) -> dict:
 
 def bloodbank_kind(first_user: str) -> str:
     head = (first_user or "")[:200]
-    if head.startswith("Triage the ticket"):
+    if head.startswith(("Triage the ticket", "Groom the ticket that was just created")):
         return "triage"
     if "has just dispatched it to you" in head or "Krebs has just dispatched" in head:
         return "dispatch"
@@ -167,6 +171,11 @@ def bloodbank_kind(first_user: str) -> str:
         return "fresh-thread-retry"
     if head.startswith("[coordinator"):
         return "coordinator-intake"
+    # Two workflows the data shows inside "other" (2026-11-07..12-08: ~0.69B and ~0.40B tokens incl. subagents).
+    if head.startswith("Review turn from krebs tick"):
+        return "review"
+    if head.startswith("[Voice memo transcript"):
+        return "voice-memo"
     return "other"
 
 
@@ -182,7 +191,8 @@ def workflow(source: str, first_user: str) -> str:
         return "scheduled"
     if source == "bloodbank":
         kind = bloodbank_kind(first_user)
-        return {"triage": "triage", "dispatch": "dispatch", "fresh-thread-retry": "dispatch"}.get(kind, "bloodbank-other")
+        return {"triage": "triage", "dispatch": "dispatch", "fresh-thread-retry": "dispatch",
+                "review": "review", "voice-memo": "voice-memo"}.get(kind, "bloodbank-other")
     if source == "oneshot":
         return "crank" if CRANK.search((first_user or "")[:200]) else "oneshot-pass"
     if source in INTERACTIVE:

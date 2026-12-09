@@ -30,7 +30,7 @@ journal. If the journal never appears, the email goes out anyway and says so.
    assistant messages (one per API call), each at its own timestamp. This is a **request-time estimate**: it is exact for
    sessions whose calls all fall within the day, and approximate for sessions that span days. Each session counts once, under the
    workflow of its root session (parent links are followed). The workflows are `scheduled`, `triage`, `dispatch`,
-   `bloodbank-other`, `crank`, `oneshot-pass`, `interactive`, `unlinked-subagent` and `other`, and they sum to the Hermes total.
+   `review` (Krebs review turns), `voice-memo`, `bloodbank-other`, `crank`, `oneshot-pass`, `interactive`, `unlinked-subagent` and `other`, and they sum to the Hermes total.
 2. Candybar runs and `tokenSpend` per job (this overlaps Hermes cron and oneshot sessions), the gateway's hourly per-consumer
    log through `tokies` (7 days kept), and the latest `bloodbank.llm.allowance.observed` per pool from Candystore.
 3. Ticket sizes come through `px show --json`. They read "unsized" until the TRIAGE track sets an estimate.
