@@ -57,6 +57,7 @@ MIN_HISTORY = 10
 NEW_MIN, NEW_SHARE = 5_000_000, 0.05
 SHIFT_PP, SHIFT_MIN = 0.10, 5_000_000
 TRIAGE_OUTLIER_MIN = 10_000_000
+TRIAGE_FAILED_MIN = 3          # sized triage runs that spent tokens and failed, per day, before an action
 RESOLVE_AFTER = 3
 SUBAGENT_SHARE, SUBAGENT_MIN = 0.6, 20_000_000
 PREAMBLE_FLAG = 15_000
@@ -158,7 +159,7 @@ def ticket_sizes(refs: list[str], timeout: float = 25) -> dict[str, dict]:
 
 
 def build_views(label: str, facts: tc.DayFacts, desks: dict, candy: dict, gateway: dict, allow: dict | None,
-                lint: list[dict] | None, sizes: dict | None) -> dict:
+                lint: list[dict] | None, sizes: dict | None, receipts: dict | None = None) -> dict:
     rows = facts.rows()
     for r in rows:
         d = tc.desk(desks, r["profile"])
@@ -217,7 +218,8 @@ def build_views(label: str, facts: tc.DayFacts, desks: dict, candy: dict, gatewa
                          key=lambda x: -x["input"])
 
     def tickets(kind):
-        acc = defaultdict(lambda: {"input": 0, "direct": 0, "children": 0, "calls": 0, "roots": 0, "profile": None})
+        acc = defaultdict(lambda: {"input": 0, "direct": 0, "children": 0, "output": 0, "calls": 0, "roots": 0,
+                                   "profile": None, "paths": set(), "run_size": None})
         unmatched = 0
         for r in rows:
             if r["workflow"] != kind:
@@ -226,31 +228,95 @@ def build_views(label: str, facts: tc.DayFacts, desks: dict, candy: dict, gatewa
                 unmatched += r["input"]
                 continue
             a = acc[r["ticket"]]
-            a["input"] += r["input"]; a["calls"] += r["calls"]; a["profile"] = r["profile"]
+            a["input"] += r["input"]; a["output"] += r["output"]; a["calls"] += r["calls"]; a["profile"] = r["profile"]
             a["children" if r["child"] else "direct"] += r["input"]
+            a["paths"].add(tc.triage_path(r["source"]))
+            if r.get("size"):
+                a["run_size"] = r["size"]
             if not r["child"]:
                 a["roots"] += r["sessions"]
-        lst = sorted(({"ticket": t, **v} for t, v in acc.items()), key=lambda x: -x["input"])
+        lst = sorted(({"ticket": t, **v, "paths": sorted(v["paths"]), "path": "+".join(sorted(v["paths"]))}
+                      for t, v in acc.items()), key=lambda x: -x["input"])
         vals = [t["input"] for t in lst]
         return {"n": len(lst), "total": sum(vals), "mean": int(sum(vals) / len(vals)) if vals else None,
                 "median": int(median(vals)) if vals else None,
                 "p90": int(pct(vals, 0.9)) if len(vals) >= 10 else None, "p90_note": None if len(vals) >= 10 else "n<10: p90 not shown",
                 "retried": sum(t["roots"] > 1 for t in lst), "unmatched_input": unmatched, "tickets": lst}
 
+    def stats(vals):
+        vals = list(vals)
+        return {"n": len(vals), "total": int(sum(vals)), "mean": int(sum(vals) / len(vals)) if vals else None,
+                "median": int(median(vals)) if vals else None,
+                "p90": int(pct(vals, 0.9)) if len(vals) >= 10 else None}
+
     triage = tickets("triage")
-    if sizes is not None:
-        for t in triage["tickets"]:
-            t["size"] = (sizes.get(t["ticket"]) or {}).get("size", "unavailable")
+    tl = triage["tickets"]
+    # The per-ticket number is INCLUSIVE: the ticket's root triage session(s) plus every subagent under them,
+    # input side, inside the day. Root-only and with-output figures sit beside it (CAND-63: label the choice).
+    triage["definition"] = ("per ticket = its root triage session(s) + all their subagents (inclusive), input side "
+                            "(input + cache read + cache write), calls inside this report day; root-only and "
+                            "inclusive-with-output means shown beside it")
+    triage["root"] = stats(t["direct"] for t in tl)
+    triage["with_output"] = stats(t["input"] + t["output"] for t in tl)
+    triage["by_path"] = {p: {**stats(t["input"] for t in tl if p in t["paths"]),
+                             "sessions": sum(t["roots"] for t in tl if p in t["paths"])}
+                         for p in ("bloodbank", "sized") if any(p in t["paths"] for t in tl)}
+    triage["over_1m"] = sum(t["input"] >= 1_000_000 for t in tl)
+    for t in tl:
+        observed = (sizes or {}).get(t["ticket"]) or {}
+        if t["run_size"]:
+            t["size"], t["size_source"] = t["run_size"], "run"
+        elif observed:
+            t["size"], t["size_source"] = observed.get("size", "unavailable"), "px"
+        elif sizes is not None:
+            t["size"], t["size_source"] = "unsized", "none"
+    if sizes is not None or any(t["run_size"] for t in tl):
         by = defaultdict(list)
-        for t in triage["tickets"]:
-            by[t["size"]].append(t["input"])
-        triage["by_size"] = {k: {"n": len(v), "mean": int(sum(v) / len(v)), "median": int(median(v))} for k, v in sorted(by.items())}
-        triage["sizes_observed_at"] = max((s["observed_at"] for s in sizes.values()), default=None)
+        for t in tl:
+            by[t.get("size") or "unsized"].append(t["input"])
+        order = {s: i for i, s in enumerate(tc.SIZES)}
+        triage["by_size"] = {k: {**stats(v)} for k, v in sorted(by.items(), key=lambda kv: (order.get(kv[0], 99), kv[0]))}
+        triage["sizes_observed_at"] = max((s["observed_at"] for s in (sizes or {}).values()), default=None)
+        triage["size_note"] = ("size = the size a sized triage run executed at; else the ticket's current Plane estimate "
+                               "read through px (current, not historical); 'unsized' until a ticket has one")
     else:
         triage["by_size"] = None
+    # the sized runner's own ledger (overlapping: input + cache + output, auxiliary calls included)
+    rc = receipts or {}
+    recs = rc.get("receipts") or []
+    if recs or rc.get("available"):
+        by_size_r = defaultdict(list)
+        for x in recs:
+            by_size_r[x.get("size") or "unsized"].append(x)
+        order = {s: i for i, s in enumerate(tc.SIZES)}
+        outcomes = defaultdict(int)
+        for x in recs:
+            outcomes[x["outcome"] + (f" ({x['error_code']})" if x.get("error_code") else "")] += 1
+        triage["receipts"] = {
+            "available": bool(rc.get("available")), "runs": sum(x["runs"] for x in recs), "receipts": len(recs),
+            "tickets": len({x["ticket"] for x in recs}), "total": sum(x["total"] for x in recs),
+            "input": sum(x["input"] for x in recs), "over_budget": sum(bool(x["over_budget"]) for x in recs),
+            "failed": sum(x["outcome"] == "failed" for x in recs),
+            "failed_tokens": sum(x["total"] for x in recs if x["outcome"] == "failed"),
+            "retried_tickets": sum(1 for k in {x["ticket"] for x in recs} if sum(y["ticket"] == k for y in recs) > 1),
+            "outcomes": dict(sorted(outcomes.items(), key=lambda kv: -kv[1])),
+            "by_size": {k: {**stats(x["total"] for x in v), "over_budget": sum(bool(x["over_budget"]) for x in v),
+                            "budget": max((x["budget"] or 0 for x in v), default=0) or None,
+                            "runs": sum(x["runs"] for x in v)}
+                        for k, v in sorted(by_size_r.items(), key=lambda kv: (order.get(kv[0], 99), kv[0]))},
+            "state_db_sized_input": (triage["by_path"].get("sized") or {}).get("total", 0),
+            "note": "the runner's receipts (~/.local/state/triage/receipts.jsonl): tokens = input + cache + output of "
+                    "each run's sessions incl. auxiliary calls; an overlapping ledger, never added to the Hermes total",
+            "reason": rc.get("reason")}
+    else:
+        triage["receipts"] = None
+    for t in tl:
+        t.pop("run_size", None)
     dispatch = tickets("dispatch")
+    for t in dispatch["tickets"]:
+        t.pop("run_size", None)
     dispatch["tickets"] = dispatch["tickets"][:25]
-    triage["tickets"] = triage["tickets"][:60]
+    triage["tickets"] = tl[:60]
 
     cron = agg(lambda r: (r["profile"], r["trigger"]), lambda r: r["workflow"] == "scheduled")
     hermes_cron = sorted(({"profile": p, "trigger": t, **v} for (p, t), v in cron.items()), key=lambda x: -x["input"])
@@ -304,9 +370,9 @@ def build_views(label: str, facts: tc.DayFacts, desks: dict, candy: dict, gatewa
 
 
 def snapshot(day: date, facts: tc.DayFacts, desks, candy, gateway, allow, lint, sizes, generated: datetime,
-             coverage_extra: dict) -> dict:
+             coverage_extra: dict, receipts: dict | None = None) -> dict:
     start, end = tc.report_window(day, TZ)
-    views = build_views(day.isoformat(), facts, desks, candy, gateway, allow, lint, sizes)
+    views = build_views(day.isoformat(), facts, desks, candy, gateway, allow, lint, sizes, receipts)
     complete = not facts.errors
     return {
         "schema": SCHEMA, "date": day.isoformat(),
@@ -411,8 +477,26 @@ def analyse(snap: dict, history: list[dict]) -> dict:
         base = statistics.median(shares)
         delta = w["input"] / total - base
         if abs(delta) >= SHIFT_PP and abs(w["input"] - base * total) >= SHIFT_MIN:
-            anomalies.append({"rule": "share-shift", "subject": f"wf:{w['key']}", "value": round(w["input"] / total, 3),
-                              "baseline": round(base, 3), "detail": f"{w['label']} took {w['input'] / total:.0%} of Hermes tokens vs a trailing median of {base:.0%}"})
+            verb = "took" if delta > 0 else "fell to"
+            a = {"rule": "share-shift", "subject": f"wf:{w['key']}", "value": round(w["input"] / total, 3),
+                 "baseline": round(base, 3), "direction": "up" if delta > 0 else "down",
+                 "detail": f"{w['label']} {verb} {w['input'] / total:.0%} of Hermes tokens vs a trailing median of {base:.0%}"}
+            if w["key"] == "triage" and delta < 0 and "sized" in ((snap.get("triage") or {}).get("by_path") or {}):
+                # the expected effect of 33GOD-167: say so, and do not ask anyone to chase it
+                a["known"] = "sized-triage"
+                a["detail"] += " (the capped sized triage runner replaced the unbounded bloodbank pass: 33GOD-167)"
+            anomalies.append(a)
+    # a workflow that had a real share and is now absent never appears in snap["workflows"]: say it went quiet
+    present = {w["key"] for w in snap["workflows"]}
+    for key in tc.WORKFLOWS:
+        if key in present:
+            continue
+        shares = [h.get(f"wf:{key}", 0) / h["total"] for h in recent if h.get("total")]
+        if len(shares) >= MIN_HISTORY and statistics.median(shares) >= SHIFT_PP:
+            base = statistics.median(shares)
+            anomalies.append({"rule": "share-shift", "subject": f"wf:{key}", "value": 0.0, "baseline": round(base, 3),
+                              "direction": "down", "detail": f"{tc.WORKFLOW_LABEL[key]} fell to 0% of Hermes tokens vs a "
+                                                             f"trailing median of {base:.0%}"})
     # per-ticket triage outliers
     tri_hist = [t["input"] for h in prior[-HISTORY_DAYS:] for t in h["triage"]["tickets"]]
     if len(tri_hist) >= 10:
@@ -506,7 +590,14 @@ def actions_for(snap: dict, analysis: dict) -> list[dict]:
                 f"Right-size {a['subject']}'s triage: cap triage delegation and size the ticket before work (lean triage pass).",
                 0, max(a["value"] - base, 0), "ticket tokens minus the per-ticket median", a["subject"])
         elif a["rule"] == "share-shift":
-            add("share-shift", owner_of(a["subject"]), f"{a['detail']}: check what moved work into this lane.", subject=a["subject"])
+            if a.get("known"):
+                continue
+            if a.get("direction") == "down":
+                add("share-shift", owner_of(a["subject"]), f"{a['detail']}: confirm the drop is an intended change "
+                    "(a leaner pass, a retired workflow) and not work that moved into another lane or stopped by mistake.",
+                    subject=a["subject"])
+            else:
+                add("share-shift", owner_of(a["subject"]), f"{a['detail']}: check what moved work into this lane.", subject=a["subject"])
     ungated = [a["subject"] for a in analysis["anomalies"] if a["rule"] == "ungated-pass"]
     if ungated:
         spent = {j["name"]: j["tokens"] for j in snap["scheduled"]["jobs"]}
@@ -553,11 +644,33 @@ def actions_for(snap: dict, analysis: dict) -> list[dict]:
         acts[-1]["action_private"] = head + "; ".join(
             f"'{g['signature']}' [{g['source']}] {m(g['input'])} over {g['sessions']} session(s)" for g in named) + "."
     tri = snap["triage"]
-    if tri["n"] >= 5 and tri["mean"] and tri["mean"] >= 2_000_000:
+    paths = tri.get("by_path") or {}
+    legacy, sized = paths.get("bloodbank"), paths.get("sized")
+    if legacy and sized and legacy["n"] and sized["n"] and legacy["mean"] and sized["mean"] and legacy["mean"] > 2 * sized["mean"]:
+        # both paths ran today: every legacy ticket is a ticket the sized runner could have taken
+        add("legacy-triage", "Krebs triage pipeline (33GOD-167)",
+            f"{legacy['n']} ticket(s) still went through the unbounded bloodbank triage (mean {m(legacy['mean'])}) while the "
+            f"sized runner averaged {m(sized['mean'])} over {sized['n']}: route the remaining triage events to the sized runner.",
+            0, max(legacy["total"] - legacy["n"] * sized["mean"], 0),
+            "legacy triage tokens minus the same tickets at the sized mean (scenario)", "wf:triage")
+    elif tri["n"] >= 5 and tri["mean"] and tri["mean"] >= 2_000_000 and not sized:
         add("triage-cost", "Krebs triage pipeline (33GOD-167)",
             f"Triage averaged {m(tri['mean'])} per ticket over {tri['n']} tickets (median {m(tri['median'])}): land the lean triage "
             "pass (one bounded read, no implementation, no subagents).",
             0.3 * tri["total"], 0.6 * tri["total"], "30-60% of the day's triage tokens if triage drops to a bounded pass (scenario)", "wf:triage")
+    rec = tri.get("receipts") or {}
+    if rec.get("over_budget"):
+        worst = sorted(((k, v) for k, v in (rec.get("by_size") or {}).items() if v.get("over_budget")), key=lambda kv: -kv[1]["over_budget"])
+        add("triage-over-budget", "Krebs triage pipeline (triage-policy hub)",
+            f"{rec['over_budget']} sized triage run(s) hit their token budget ("
+            + ", ".join(f"{k}: {v['over_budget']} of {v['n']}, budget {m(v['budget'])}" for k, v in worst[:4])
+            + "): trim the context pack for that size or raise its budget in the policy hub.", subject="wf:triage")
+    if rec.get("failed", 0) >= TRIAGE_FAILED_MIN:
+        codes = [k for k in rec.get("outcomes") or {} if k.startswith("failed")]
+        add("triage-failed-runs", "Krebs triage pipeline (triage-runner)",
+            f"{rec['failed']} of {rec['receipts']} sized triage run(s) spent tokens and then failed ({', '.join(codes[:3])}); "
+            f"{rec.get('retried_tickets', 0)} ticket(s) were run more than once. Fix the failing step so a run's tokens are not spent twice.",
+            0, rec.get("failed_tokens", 0), "upper bound = the failed runs' own tokens (runner receipts)", "wf:triage")
     if snap["scheduled"]["unmetered"]:
         add("unmetered", "Candybar desk", "These agentic Candybar jobs report no token_spend, so their cost is invisible here: "
             + ", ".join(snap["scheduled"]["unmetered"][:6]) + ".", subject="candybar")
@@ -566,7 +679,20 @@ def actions_for(snap: dict, analysis: dict) -> list[dict]:
         add("stale-allowance", "AutomaticAI gateway (client-portal)",
             f"Allowance facts stopped at {al.get('newest_observation')}: the gateway's usage/allowance publisher to Bloodbank is stalled.",
             subject="allowance")
-    order = {"triage-outlier": 0, "spike": 1, "subagent-fanout": 2, "triage-cost": 3, "fat-preamble": 4, "ungated-pass": 5}
+    elif al.get("available"):
+        fams = defaultdict(list)
+        for p in al.get("pools") or []:
+            fams[p.get("family") or p.get("account")].append(p)
+        stale = {f: max(p["observed_at"] for p in ps) for f, ps in fams.items()
+                 if f in tc.EXPECTED_FAMILIES and all(p["stale"] for p in ps)}
+        gone = list(al.get("missing") or [])
+        if stale or gone:
+            what = [f"{f} last reported {t}" for f, t in sorted(stale.items())] + [f"{f} never reported in 10 days" for f in gone]
+            add("stale-allowance", "AutomaticAI gateway (client-portal)",
+                "Allowance is blind for part of the subscriptions: " + "; ".join(what)
+                + ". Check that pool's allowance collector (tokies cooldowns).", subject="allowance")
+    order = {"triage-outlier": 0, "spike": 1, "subagent-fanout": 2, "legacy-triage": 3, "triage-cost": 3,
+             "triage-over-budget": 3, "fat-preamble": 4, "ungated-pass": 5}
     acts.sort(key=lambda a: (order.get(a["rule"], 9), -(a["saving_high"] or 0)))
     return acts
 
@@ -662,11 +788,16 @@ def build(days: list[date], base: str, home: Path, with_sizes: bool, out_dir: Pa
     lint = tc.candybar_lint(base, home)
     gw = tc.gateway_days(wins, gateway_data)
     desks = tc.desk_index(home)
+    receipts = tc.triage_receipts(wins)
+    # one newest-first walk serves every day's allowance view
+    allow_all = tc.allowance_days({w.label: datetime.fromtimestamp(w.end, timezone.utc) for w in wins})
     generated = datetime.now(timezone.utc)
     hist = history(days[0], 35, out_dir)
     sizes_all = None
     if with_sizes:      # one bounded px read per ticket for the whole run, not one per day
-        refs = sorted({r["ticket"] for w in wins for r in facts[w.label].rows() if r["workflow"] == "triage" and r["ticket"]})
+        # a sized run already carries its size; only tickets triaged without one need px
+        refs = sorted({r["ticket"] for w in wins for r in facts[w.label].rows()
+                       if r["workflow"] == "triage" and r["ticket"] and not r.get("size")})
         sizes_all = ticket_sizes(refs[-150:])
     built = []
     for d, w in zip(days, wins):
@@ -675,19 +806,23 @@ def build(days: list[date], base: str, home: Path, with_sizes: bool, out_dir: Pa
         if sizes_all is not None:
             refs = {r["ticket"] for r in f.rows() if r["workflow"] == "triage" and r["ticket"]}
             sizes = {k: v for k, v in sizes_all.items() if k in refs}
-        allow = tc.allowance(datetime.fromtimestamp(w.end, timezone.utc))
+        allow = allow_all.get(w.label) or {"available": False, "reason": "not collected"}
         cov = {"candybar": {"errors": candy[w.label]["errors"][:5],
                             "uncovered_jobs": sum(not j["covered"] for j in candy[w.label]["jobs"]),
                             "note": "per-row history is the newest 500 runs; older days of busy rows are marked uncovered"},
                "gateway": {"available": gw[w.label].get("available"), "reason": gw[w.label].get("reason")},
-               "allowance": {"available": allow.get("available"), "newest": allow.get("newest_observation")},
+               "allowance": {"available": allow.get("available"), "newest": allow.get("newest_observation"),
+                             "missing": allow.get("missing"), "pages": allow.get("pages"), "truncated": allow.get("truncated")},
+               "triage_receipts": {"available": (receipts.get(w.label) or {}).get("available"),
+                                   "receipts": len((receipts.get(w.label) or {}).get("receipts") or [])},
                "ticket_sizes": "observed now via px (current, not historical)" if with_sizes else "not observed for this day",
                "collector_seconds": round(t_hermes, 1)}
         if d == days[-1]:
             day_lint = lint
         else:
             day_lint = ((load(d.isoformat(), out_dir) or {}).get("scheduled") or {}).get("lint") or []
-        snap = snapshot(d, f, desks, candy[w.label], gw[w.label], allow, day_lint, sizes, generated, cov)
+        snap = snapshot(d, f, desks, candy[w.label], gw[w.label], allow, day_lint, sizes, generated, cov,
+                        receipts.get(w.label))
         snap["analysis"] = analyse(snap, hist)
         prev = next((h for h in reversed(hist) if h["date"] < snap["date"]), None)
         snap["watch"] = update_watch((prev or {}).get("watch", []), snap["analysis"]["anomalies"], snap["date"],

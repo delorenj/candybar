@@ -33,18 +33,32 @@ journal. If the journal never appears, the email goes out anyway and says so.
    `review` (Krebs review turns), `voice-memo`, `ci-failure`, `coordination` (desk-to-desk intake), `owner-directive`,
    `bloodbank-other`, `crank`, `oneshot-pass`, `tool-pass` (script-launched, source `tool`), `interactive`
    (telegram, cli, local, desktop ...), `unlinked-subagent` and `other`, and they sum to the Hermes total.
+   `triage` holds both triage paths: the legacy Bloodbank `Triage <KEY>` sessions and the sized runner
+   (`Triage the ticket <KEY> at size <S> ...`, source `oneshot` or `tool`, live since 2026-12-09 ~15:50Z). The
+   sized runs carry their t-shirt size from the first message.
    `bloodbank-other` and `other` are the unclassified buckets: the report lists their top first-message
    signatures (first 6 words, ticket keys and numbers masked) so new work shows up by name, and the `unclassified`
    action asks for a workflow once one signature passes 20M or the buckets pass 10%. Signature text stays in the
    private snapshot, the email and rollups; the public page shows only an id.
    The PM total counts PM desks and director desks (registry role); named specialists stay apart.
 2. Candybar runs and `tokenSpend` per job (this overlaps Hermes cron and oneshot sessions), the gateway's hourly per-consumer
-   log through `tokies` (7 days kept), and the latest `bloodbank.llm.allowance.observed` per pool from Candystore.
-3. Ticket sizes come through `px show --json`. They read "unsized" until the TRIAGE track sets an estimate.
+   log through `tokies` (7 days kept), and `bloodbank.llm.allowance.observed` per pool from Candystore. Allowance is
+   one newest-first walk paged by a time cursor (not an offset), so a quiet pool behind a busy one is still found; each
+   day gets the latest observation per pool at or before its end. Pools are grouped by family (Codex =
+   `openai-personal`, Claude, Kimi, OpenRouter); a family with no observation or one older than 24h raises
+   `stale-allowance`.
+3. The sized triage runner's receipts (`$TRIAGE_STATE_DIR` or `$XDG_STATE_HOME/triage`, `receipts.jsonl`; dry runs
+   skipped) give per-size runs, budget, over-budget and failed counts. Receipts reconcile with the sized `state.db`
+   input. A ticket's size is the run size, else `px show --json`, else "unsized".
+   **Triage per ticket is inclusive**: the root triage session(s) plus every subagent, input side, inside the day.
+   Root-only and inclusive-with-output are shown beside it, and the two paths are split (`by_path`).
 4. Analysis against the last 14 complete days:
    - Trends: a 7-day rolling mean and week-over-week change.
    - Spikes: robust z (MAD on log tokens) of 3.5 or more, with a 2x fallback when the history is flat. Only rises are flagged.
-   - New entrants, share shifts of 10pp or more, triage-ticket outliers, and ungated passes (lint).
+   - New entrants, share shifts of 10pp or more (direction-aware: a drop is said as a drop, and the triage drop
+     from the sized-runner move is annotated as known), triage-ticket outliers, and ungated passes (lint).
+   - Triage actions: `legacy-triage` (both paths ran and legacy costs over 2x sized per ticket),
+     `triage-over-budget`, `triage-failed-runs` (3 or more failed receipts).
 5. The watch list carries forward. An item resolves after 3 clean days and reopens if the problem recurs.
 6. Actions come from a deterministic rule engine. Each one has an owner and a saving range with its basis.
 7. Write `~/code/DeLoDocs/Reports/token-cost/<day>.json`, `latest.json` and `index.json` atomically (mode 0640);

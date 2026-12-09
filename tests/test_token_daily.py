@@ -85,6 +85,18 @@ def test_ticket_and_workflow_extraction():
     assert tc.workflow("telegram", "") == "interactive"
 
 
+def test_sized_triage_runs_are_triage_whatever_source_launched_them():
+    sized = "Triage the ticket TOLT-45 at size XL (policy triage-policy.v1 f2357830948c, run 7065f7e05eec).\n\nThis ..."
+    for source in ("oneshot", "tool", "bloodbank", "subagent"):
+        assert tc.workflow(source, sized) == "triage"
+    assert tc.ticket_ref(sized) == "TOLT-45" and tc.triage_size(sized) == "XL"
+    assert tc.triage_size("Triage the ticket 33GOD-9 at size S (policy x)") == "S"
+    assert tc.triage_size("Triage the ticket that just entered Todo on the x board: X-1") is None
+    assert tc.triage_size("Triage the ticket X-1 at size huge") is None
+    assert tc.workflow("cron", sized) == "scheduled"            # a cron job's prompt is still its schedule
+    assert tc.triage_path("bloodbank") == "bloodbank" and tc.triage_path("oneshot") == "sized"
+
+
 def test_roots_follow_parents_and_survive_cycles():
     sessions = {"r": (None,), "c": ("r",), "g": ("c",), "x": ("y",), "y": ("x",), "o": ("gone",)}
     root = tc._roots(sessions)
@@ -487,3 +499,117 @@ def test_coordination_words_and_director_relays():
 
 def test_nice_max_keeps_the_longest_bar_long():
     assert tr.nice_max(20.3e6) == 24e6 and tr.nice_max(100) == 100 and tr.nice_max(7) == 8
+
+
+# --- round 3: the sized triage runner (CAND-63), receipts, allowance pools ---------------------------------
+
+
+def test_sized_triage_sessions_land_in_triage_with_ticket_and_size(tmp_path):
+    d = tc.Window("2026-12-09", utc(2026, 12, 9, 11), utc(2026, 12, 10, 11))
+    t = utc(2026, 12, 9, 16)
+    sized = "Triage the ticket TOLT-45 at size XL (policy triage-policy.v1 f2357830948c, run 7065f7e05eec)."
+    make_db(tmp_path / "profiles/tolt-pm/state.db", [
+        ("s1", None, "oneshot", t, t + 50, None, 9000, 0, 0, 2000, 1, None),
+        ("s2", None, "tool", t + 100, t + 150, None, 2400, 0, 0, 40, 1, "Triage TOLT-46 at size XS"),
+        ("b", None, "bloodbank", t + 200, t + 900, None, 3_000_000, 0, 0, 9000, 20, "triage"),
+    ], [
+        ("s1", "user", sized, t), ("s1", "assistant", "{}", t + 40),
+        ("s2", "user", "Triage the ticket TOLT-46 at size XS (policy triage-policy.v1 ff82595e79d6).", t + 100),
+        ("s2", "assistant", "{}", t + 140),
+        ("b", "user", "Triage the ticket that just entered Todo on the TOLT board: TOLT-9 (x)", t + 200),
+        ("b", "assistant", "", t + 800),
+    ])
+    rows = tc.hermes_days(tmp_path, [d])["2026-12-09"].rows()
+    tri = {r["ticket"]: r for r in rows if r["workflow"] == "triage"}
+    assert set(tri) == {"TOLT-45", "TOLT-46", "TOLT-9"}
+    assert tri["TOLT-45"]["size"] == "XL" and tri["TOLT-46"]["size"] == "XS" and tri["TOLT-9"]["size"] is None
+    assert not [r for r in rows if r["workflow"] in {"oneshot-pass", "tool-pass"}]
+
+    receipts = {"available": True, "receipts": [
+        {"ticket": "TOLT-45", "profile": "tolt-pm", "size": "XL", "mode": "epic", "outcome": "triaged", "error_code": None,
+         "runs": 1, "input": 9000, "output": 2000, "total": 11000, "calls": 1, "budget": 800000, "over_budget": False,
+         "sessions": ["s1"]},
+        {"ticket": "TOLT-46", "profile": "tolt-pm", "size": "XS", "mode": None, "outcome": "failed", "error_code": "token_budget",
+         "runs": 1, "input": 2400, "output": 40, "total": 2440, "calls": 1, "budget": 2000, "over_budget": True,
+         "sessions": ["s2"]}]}
+    v = td.build_views("2026-12-09", tc.hermes_days(tmp_path, [d])["2026-12-09"], {}, {}, {}, None, [], {}, receipts)
+    t3 = v["triage"]
+    assert t3["n"] == 3 and set(t3["by_path"]) == {"bloodbank", "sized"}
+    assert t3["by_path"]["sized"]["n"] == 2 and t3["by_path"]["bloodbank"]["n"] == 1
+    sizes = {t["ticket"]: (t["size"], t["size_source"]) for t in t3["tickets"]}
+    assert sizes == {"TOLT-45": ("XL", "run"), "TOLT-46": ("XS", "run"), "TOLT-9": ("unsized", "none")}
+    assert list(t3["by_size"]) == ["XS", "XL", "unsized"]          # t-shirt order, then the rest
+    assert t3["root"]["n"] == 3 and t3["with_output"]["total"] == t3["total"] + 2000 + 40 + 9000
+    assert t3["receipts"]["over_budget"] == 1 and t3["receipts"]["by_size"]["XS"]["budget"] == 2000
+    assert t3["receipts"]["state_db_sized_input"] == 11400
+    assert "inclusive" in t3["definition"]
+    snap = {"date": "2026-12-09", "totals": v["totals"], "pm": v["pm"], "specialists": v["specialists"], "triage": t3,
+            "preamble": v["preamble"], "scheduled": v["scheduled"], "unclassified": v["unclassified"], "allowance": None}
+    rules = {a["rule"] for a in td.actions_for(snap, {"anomalies": []})}
+    assert {"legacy-triage", "triage-over-budget"} <= rules and "triage-cost" not in rules
+    assert "sized runner" in tr.triage_stats(t3) and "Sized runner receipts" in tr.triage_note(t3)
+
+
+def test_triage_receipts_reader_skips_dry_runs_and_torn_lines(tmp_path):
+    import json as _json
+    p = tmp_path / "receipts.jsonl"
+    good = {"ts": "2026-12-09T16:21:41.497Z", "key": "TOLT-40", "profile": "tolt-pm", "dry_run": False, "size": "XL",
+            "outcome": "triaged", "tokens_total": 12171, "calls_total": 1,
+            "runs": [{"size": "XL", "token_budget": 800000, "session_id": "local-1", "over_budget": False,
+                      "tokens": {"input_side": 9427, "output": 2744, "total": 12171, "calls": 1}}]}
+    p.write_text("\n".join([_json.dumps(good), _json.dumps(dict(good, dry_run=True)), "{torn",
+                            _json.dumps(dict(good, ts="2026-12-08T10:00:00Z")),
+                            _json.dumps({"ts": "2026-12-09T17:00:00Z", "key": "X-1", "outcome": "failed",
+                                         "error_code": "token_budget"})]) + "\n")
+    d = tc.Window("2026-12-09", utc(2026, 12, 9, 11), utc(2026, 12, 10, 11))
+    got = tc.triage_receipts([d], p)["2026-12-09"]["receipts"]
+    assert [r["ticket"] for r in got] == ["TOLT-40", "X-1"]
+    assert got[0]["input"] == 9427 and got[0]["total"] == 12171 and got[0]["sessions"] == ["local-1"]
+    assert got[1]["over_budget"] is True and got[1]["runs"] == 0
+    assert tc.triage_receipts([d], tmp_path / "none.jsonl")["2026-12-09"]["available"] is False
+
+
+def test_allowance_walk_finds_quiet_pools_behind_a_busy_one(monkeypatch):
+    """A busy pool fills whole pages; the quiet pools' last reports sit far behind it (the 12-08 report lost them)."""
+    at = datetime(2026, 12, 9, 11, tzinfo=timezone.utc)
+    events = []
+    for i in range(2500):          # per-request headers from one Claude pool, newest first
+        t = datetime.fromtimestamp(at.timestamp() - 30 * i - 1, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        events.append({"time": t, "data": {"account_id": "claude-intelliforia", "window": "weekly", "provider": "anthropic",
+                                           "utilization_percent": 20, "observed_at": t, "source": "response_header"}})
+    old = "2026-12-05T02:30:00Z"
+    for acct, prov in (("kimi-personal", "moonshot"), ("openai-personal", "openai")):
+        events.append({"time": old, "data": {"account_id": acct, "window": "weekly", "provider": prov,
+                                             "utilization_percent": 5, "observed_at": old, "source": "response_body"}})
+    events.sort(key=lambda e: e["time"], reverse=True)
+
+    def fake_get(base, route, timeout=15):
+        import urllib.parse as up
+        q = dict(up.parse_qsl(route.split("?", 1)[1]))
+        lo, hi = q["from"].replace(".000000", ""), q["to"].replace(".000000", "")
+        page = [e for e in events if lo[:19] <= e["time"][:19] <= hi[:19]][: int(q["limit"])]
+        return {"events": page}
+
+    monkeypatch.setattr(tc, "_get", fake_get)
+    got = tc.allowance_days({"d": at}, page=1000)["d"]
+    fams = {p["family"]: p for p in got["pools"]}
+    assert set(fams) == {"Claude", "Kimi", "Codex"} and got["missing"] == []
+    assert fams["Kimi"]["stale"] and not fams["Claude"]["stale"] and got["pages"] >= 3
+    assert fams["Codex"]["label"].startswith("Codex")
+
+
+def test_share_shift_down_is_said_as_a_drop():
+    hist = [{"date": f"2026-11-{d:02d}", "coverage": {"hermes": {"complete": True}}, "totals": {"hermes_input": 100e6},
+             "pm": {"total": 0, "projects": []}, "specialists": [], "scheduled": {"candybar_tokens": 0, "lint": []},
+             "triage": {"median": None, "tickets": []}, "preamble": {"median": None},
+             "workflows": [{"key": "triage", "input": 50e6}, {"key": "dispatch", "input": 50e6}]} for d in range(1, 15)]
+    snap = dict(hist[0], date="2026-12-09", workflows=[{"key": "triage", "input": 1e6, "label": "Triage"},
+                                                       {"key": "dispatch", "input": 99e6, "label": "Dispatch"}])
+    a = [x for x in td.analyse(snap, hist)["anomalies"] if x["rule"] == "share-shift"]
+    down = next(x for x in a if x["subject"] == "wf:triage")
+    assert down["direction"] == "down" and "fell to 1%" in down["detail"]
+    act = [x for x in td.actions_for(dict(snap, pm={"projects": [], "total": 0}, specialists=[], preamble={"median": None},
+                                          unclassified={}, triage={"n": 0, "mean": None, "total": 0}, allowance=None,
+                                          scheduled={"candybar_tokens": 0, "lint": [], "unmetered": [], "jobs": []}),
+                                     {"anomalies": [down]}) if x["rule"] == "share-shift"]
+    assert "intended change" in act[0]["action"]

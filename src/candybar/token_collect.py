@@ -56,7 +56,7 @@ WORKFLOWS = ["scheduled", "triage", "dispatch", "review", "voice-memo", "ci-fail
              "bloodbank-other", "crank", "oneshot-pass", "tool-pass", "interactive", "unlinked-subagent", "other"]
 WORKFLOW_LABEL = {
     "scheduled": "Scheduled (Hermes cron)",
-    "triage": "Triage (bloodbank)",
+    "triage": "Triage (bloodbank + sized runner)",
     "dispatch": "Dispatch / implementation",
     "review": "Review turns (Krebs tick)",
     "voice-memo": "Voice memo intake",
@@ -80,6 +80,18 @@ TICKET = re.compile(rf"\b({_KEY})\b")
 # "Groom the ticket that was just created ..." is the same intake pass under its name before 2026-11-14.
 TRIAGE_HEAD = re.compile(rf"^(?:Triage the ticket that just entered \S+|Groom the ticket that was just created) "
                          rf"on the \S+ board: ({_KEY})")
+# Since 2026-12-09 krebs runs triage as a sized, capped Hermes one-shot (krebs/tick/triage-runner.mjs,
+# triage-policy.mjs): source "oneshot" ("tool" for the first runs that morning), first message
+# "Triage the ticket <KEY> at size <S> (policy triage-policy.v1 <digest>, run <nonce>)". Same workflow, new path.
+SIZES = ("XS", "S", "M", "L", "XL", "XXL")
+SIZED_TRIAGE_HEAD = re.compile(rf"^Triage the ticket ({_KEY}) at size ({'|'.join(sorted(SIZES, key=len, reverse=True))})\b")
+
+
+def triage_receipts_path() -> Path:
+    """Every sized run appends one receipt here (size, outcome, per-run tokens, session ids, over_budget).
+    Resolved at call time, the runner's own rule: $TRIAGE_STATE_DIR, else $XDG_STATE_HOME/triage."""
+    base = os.environ.get("TRIAGE_STATE_DIR") or Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "triage"
+    return Path(base) / "receipts.jsonl"
 DISPATCH_HEAD = re.compile(rf"^({_KEY}) [—-]")
 # The dispatch phrase follows the ticket's full title, so it can sit well past 200 characters
 # (seen at 288 on 2026-12-08: HEYMA-18). FIRST_USER_CHARS is how much of the first message is read.
@@ -225,13 +237,27 @@ def signature(first_user: str) -> str:
 def ticket_ref(first_user: str) -> str | None:
     """The ticket a triage or dispatch session is about, from an anchored first-message signature only."""
     head = (first_user or "")[:300]
-    m = TRIAGE_HEAD.match(head) or DISPATCH_HEAD.match(head)
+    m = SIZED_TRIAGE_HEAD.match(head) or TRIAGE_HEAD.match(head) or DISPATCH_HEAD.match(head)
     return m.group(1) if m else None
+
+
+def triage_size(first_user: str) -> str | None:
+    """The t-shirt size a sized triage run was executed at (from its first message), else None."""
+    m = SIZED_TRIAGE_HEAD.match((first_user or "")[:120])
+    return m.group(2) if m else None
+
+
+def triage_path(source: str) -> str:
+    """Which triage path a triage session took: the legacy bloodbank event or the sized runner."""
+    return "bloodbank" if source == "bloodbank" else "sized"
 
 
 def workflow(source: str, first_user: str) -> str:
     if source == "cron":
         return "scheduled"
+    # The sized triage runner is triage whatever source launched it (oneshot now, tool on 2026-12-09 morning).
+    if SIZED_TRIAGE_HEAD.match((first_user or "")[:120]):
+        return "triage"
     if source == "bloodbank":
         kind = bloodbank_kind(first_user)
         return {"triage": "triage", "dispatch": "dispatch", "fresh-thread-retry": "dispatch",
@@ -272,7 +298,7 @@ class DayFacts:
     errors: list = field(default_factory=list)
 
     def rows(self) -> list[dict]:
-        keys = ("profile", "workflow", "source", "child", "ticket", "trigger")
+        keys = ("profile", "workflow", "source", "child", "ticket", "trigger", "size")
         out = []
         for k, (i, o, c, s) in self.facts.items():
             row = dict(zip(keys, k))
@@ -334,7 +360,7 @@ def _profile_pass(profile, db, lo, hi, ordered, starts, out) -> None:
         root = _roots(sessions)
         first: dict[str, str] = {}
         for rid in {root[s] for s in cands}:
-            if sessions[rid][1] in {"bloodbank", "oneshot", "subagent"} or workflow(sessions[rid][1], "") == "other":
+            if sessions[rid][1] in {"bloodbank", "oneshot", "subagent", "tool"} or workflow(sessions[rid][1], "") == "other":
                 row = con.execute("select substr(content,1,?) from messages where session_id=? and role='user' "
                                   "order by id limit 1", (FIRST_USER_CHARS, rid)).fetchone()
                 first[rid] = (row[0] if row else "") or ""
@@ -363,6 +389,7 @@ def _profile_pass(profile, db, lo, hi, ordered, starts, out) -> None:
         fu = first.get(rid, "")
         wf = workflow(rsource, fu)
         ticket = ticket_ref(fu) if wf in {"triage", "dispatch"} else None
+        size = triage_size(fu) if wf == "triage" else None
         trigger = (TITLE_STAMP.sub("", sessions[rid][7] or "") or "?") if wf == "scheduled" else None
         child = sid != rid
         ts = sorted(stamps.get(sid) or [last])
@@ -373,7 +400,7 @@ def _profile_pass(profile, db, lo, hi, ordered, starts, out) -> None:
                 continue
             share = n / n_all
             day = out[w.label]
-            f = day.facts[(profile, wf, rsource, child, ticket, trigger)]
+            f = day.facts[(profile, wf, rsource, child, ticket, trigger, size)]
             f[0] += tin * share; f[1] += tout * share; f[2] += n; f[3].add(sid)
             if wf in UNCLASSIFIED:
                 g = day.sigs[(wf, rsource, signature(fu))]
@@ -382,6 +409,55 @@ def _profile_pass(profile, db, lo, hi, ordered, starts, out) -> None:
                 day.spanning[0] += 1; day.spanning[1] += tin * share
             elif 1 <= calls <= 2 and tin:
                 day.preamble.append(tin // calls)
+
+
+# --- sized triage receipts ---------------------------------------------------------------------------
+
+
+def triage_receipts(windows: list[Window], path: Path | None = None) -> dict[str, dict]:
+    """Per window: the sized triage runner's own receipts (one line per ticket run), aggregated by size.
+
+    An overlapping ledger, never added to Hermes totals: the runner counts input + cache + output of the run's
+    sessions (auxiliary calls included), the report's unit is input side. ``matched`` is how many receipt
+    sessions the state.db facts also saw, the reconciliation between the two."""
+    path = path or triage_receipts_path()
+    out = {w.label: {"available": path.is_file(), "receipts": []} for w in windows}
+    if not path.is_file():
+        for r in out.values():
+            r["reason"] = f"no receipts file at {path}"
+        return out
+    ordered = sorted(windows, key=lambda w: w.start)
+    starts = [w.start for w in ordered]
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as exc:
+        for r in out.values():
+            r.update(available=False, reason=f"{type(exc).__name__}: {exc}")
+        return out
+    for line in lines:
+        try:
+            rec = json.loads(line)
+            ts = datetime.fromisoformat(str(rec["ts"]).replace("Z", "+00:00")).timestamp()
+        except (ValueError, KeyError, TypeError):
+            continue                       # a torn line is not an observation
+        if rec.get("dry_run"):
+            continue
+        k = bisect.bisect_right(starts, ts) - 1
+        if not (0 <= k < len(ordered) and ts < ordered[k].end):
+            continue
+        runs = [r for r in rec.get("runs") or [] if isinstance(r, dict)]
+        tok = [r.get("tokens") or {} for r in runs]
+        out[ordered[k].label]["receipts"].append({
+            "ticket": rec.get("key"), "profile": rec.get("profile"), "size": rec.get("size") or (runs[-1].get("size") if runs else None),
+            "mode": rec.get("mode"), "outcome": rec.get("outcome") or "unknown", "error_code": rec.get("error_code"),
+            "runs": len(runs), "input": sum(int(t.get("input_side") or 0) for t in tok),
+            "output": sum(int(t.get("output") or 0) for t in tok),
+            "total": int(rec.get("tokens_total") or sum(int(t.get("total") or 0) for t in tok)),
+            "calls": int(rec.get("calls_total") or sum(int(t.get("calls") or 0) for t in tok)),
+            "budget": max((int(r.get("token_budget") or 0) for r in runs), default=0) or None,
+            "over_budget": any(r.get("over_budget") for r in runs) or rec.get("error_code") == "token_budget",
+            "sessions": [r["session_id"] for r in runs if r.get("session_id")]})
+    return out
 
 
 # --- Candybar --------------------------------------------------------------------------------------
@@ -513,35 +589,89 @@ def gateway_days(windows: list[Window], data: dict | None = None) -> dict:
 # --- allowance --------------------------------------------------------------------------------------
 
 
-def allowance(at: datetime, lookback_days: int = 10, base: str = CANDYSTORE) -> dict:
-    """The newest provider-reported allowance use per (account, window) at or before ``at``. Stale is said, never zero."""
-    frm = (at - timedelta(days=lookback_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    to = at.strftime("%Y-%m-%dT%H:%M:%SZ")
-    latest: dict[tuple, dict] = {}
+# account id -> (plan family, label). Jarad's pools: Codex, Claude, Kimi; the rest is context.
+POOLS = {"openai-personal": ("Codex", "Codex (OpenAI personal)"), "claude-personal": ("Claude", "Claude personal"),
+         "claude-intelliforia": ("Claude", "Claude Intelliforia"), "claude-damien": ("Claude", "Claude Damien"),
+         "kimi-personal": ("Kimi", "Kimi"), "openrouter-free": ("OpenRouter", "OpenRouter free")}
+PROVIDER_FAMILY = {"openai": "Codex", "anthropic": "Claude", "moonshot": "Kimi", "openrouter": "OpenRouter"}
+EXPECTED_FAMILIES = ("Codex", "Claude", "Kimi")
+ALLOWANCE_PAGE = 1000          # Candystore's page cap
+ALLOWANCE_MAX_PAGES = 600
+
+
+def _ts(value: str) -> datetime:
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+
+
+def allowance_days(ats: dict[str, datetime], lookback_days: int = 10, base: str = CANDYSTORE,
+                   page: int = ALLOWANCE_PAGE, max_pages: int = ALLOWANCE_MAX_PAGES) -> dict[str, dict]:
+    """label -> the newest provider-reported allowance use per (account, window) at or before that label's time.
+
+    One newest-first walk over the whole span, paged by a TIME cursor. Candystore pages are newest first and
+    capped at 1000, and one busy pool (per-request response headers, up to ~10k a day) used to push every
+    quieter pool's last observation past a fixed offset cap, so a pool silently vanished (2026-12-09: Kimi and
+    OpenRouter missing from the 12-08 report). Stale is said, never zero; a Codex/Claude/Kimi pool with no
+    observation in the lookback is named in ``missing``."""
+    if not ats:
+        return {}
+    order = sorted(ats.items(), key=lambda kv: kv[1], reverse=True)
+    floor = order[-1][1] - timedelta(days=lookback_days)
+    latest: dict[str, dict[tuple, dict]] = {label: {} for label in ats}
+    hi, pages, truncated = order[0][1], 0, False
     try:
-        for offset in range(0, 5000, 500):
-            q = urllib.parse.urlencode({"type": "bloodbank.llm.allowance.observed", "from": frm, "to": to,
-                                        "limit": 500, "offset": offset})
+        while hi > floor:
+            if pages >= max_pages:
+                truncated = True
+                break
+            q = urllib.parse.urlencode({"type": "bloodbank.llm.allowance.observed",
+                                        "from": floor.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                                        "to": hi.strftime("%Y-%m-%dT%H:%M:%S.%fZ"), "limit": page})
             events = _get(base, f"/events?{q}", timeout=30).get("events") or []
+            pages += 1
             for e in events:
                 d = e.get("data") or {}
-                key = (d.get("account_id"), d.get("window"))
                 seen = d.get("observed_at") or e.get("time")
-                if key not in latest or seen > latest[key]["observed_at"]:
-                    latest[key] = {"account": d.get("account_id"), "window": d.get("window"),
-                                   "provider": d.get("provider"), "utilization_percent": d.get("utilization_percent"),
-                                   "reset_at": d.get("reset_at"), "observed_at": seen, "source": d.get("source")}
-            if len(events) < 500:
+                try:
+                    t = _ts(seen)
+                except (TypeError, ValueError):
+                    continue
+                key = (d.get("account_id"), d.get("window"))
+                for label, at in order:
+                    if t <= at and t >= at - timedelta(days=lookback_days):
+                        cur = latest[label].get(key)
+                        if cur is None or seen > cur["observed_at"]:
+                            fam, name = POOLS.get(d.get("account_id"), (PROVIDER_FAMILY.get(d.get("provider"), "other"),
+                                                                          d.get("account_id")))
+                            latest[label][key] = {
+                                "account": d.get("account_id"), "label": name, "family": fam, "window": d.get("window"),
+                                "provider": d.get("provider"), "utilization_percent": d.get("utilization_percent"),
+                                "reset_at": d.get("reset_at"), "observed_at": seen, "source": d.get("source")}
+            if len(events) < page:
                 break
+            oldest = min(_ts(e["time"]) for e in events if e.get("time"))
+            hi = oldest if oldest < hi else hi - timedelta(microseconds=1)
     except (OSError, ValueError) as exc:
-        return {"available": False, "reason": f"candystore: {exc}"}
-    rows = []
-    for r in latest.values():
-        age_h = (at - datetime.fromisoformat(r["observed_at"].replace("Z", "+00:00"))).total_seconds() / 3600
-        r["age_hours"] = round(age_h, 1)
-        r["stale"] = age_h > 24
-        rows.append(r)
-    rows.sort(key=lambda r: (r["account"] or "", r["window"] or ""))
-    newest = max((r["observed_at"] for r in rows), default=None)
-    return {"available": bool(rows), "pools": rows, "newest_observation": newest,
-            "reason": None if rows else f"no allowance observation in the {lookback_days} days before {to}"}
+        return {label: {"available": False, "reason": f"candystore: {exc}"} for label in ats}
+    out = {}
+    for label, at in ats.items():
+        rows = []
+        for r in latest[label].values():
+            r = dict(r)
+            r["age_hours"] = round((at - _ts(r["observed_at"])).total_seconds() / 3600, 1)
+            r["stale"] = r["age_hours"] > 24
+            rows.append(r)
+        rows.sort(key=lambda r: (EXPECTED_FAMILIES.index(r["family"]) if r["family"] in EXPECTED_FAMILIES else 9,
+                                 r["account"] or "", r["window"] or ""))
+        newest = max((r["observed_at"] for r in rows), default=None)
+        fams = {r["family"] for r in rows}
+        missing = [f for f in EXPECTED_FAMILIES if f not in fams]
+        out[label] = {"available": bool(rows), "pools": rows, "newest_observation": newest, "missing": missing,
+                      "pages": pages, "truncated": truncated,
+                      "reason": None if rows else f"no allowance observation in the {lookback_days} days before "
+                                                  f"{at.strftime('%Y-%m-%dT%H:%M:%SZ')}"}
+    return out
+
+
+def allowance(at: datetime, lookback_days: int = 10, base: str = CANDYSTORE) -> dict:
+    """The newest provider-reported allowance use per (account, window) at or before ``at``."""
+    return allowance_days({"at": at}, lookback_days, base)["at"]

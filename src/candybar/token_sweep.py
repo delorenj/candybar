@@ -42,8 +42,8 @@ from pathlib import Path
 
 from candybar import agent_pass_lint as lint
 # One collector library: the weekly sweep and the daily token-cost report share these helpers.
-from candybar.token_collect import (FIRST_USER_CHARS, TITLE_STAMP, bloodbank_kind,  # noqa: F401 (re-exported)
-                                   gateway_ledger, profile_dbs, tokens_expr)
+from candybar.token_collect import (FIRST_USER_CHARS, SIZED_TRIAGE_HEAD, SIZES, TITLE_STAMP,  # noqa: F401 (re-exported)
+                                   Window, bloodbank_kind, gateway_ledger, profile_dbs, tokens_expr, triage_receipts)
 
 DEFAULT_OUT = Path.home() / "code/DeLoDocs/Reports/token-sweep"
 DEFAULT_BASE = "http://127.0.0.1:8700"
@@ -70,6 +70,9 @@ DIGITS = re.compile(r"\d+")
 def trigger_key(profile: str, source: str, title: str | None, first_user: str) -> str:
     if source == "cron":
         return f"cron:{profile}:{TITLE_STAMP.sub('', title or '') or '?'}"
+    # the sized triage runner (krebs, since 2026-12-09): a oneshot/tool session that is triage (CAND-63)
+    if SIZED_TRIAGE_HEAD.match((first_user or "")[:120]):
+        return f"{source}:{profile}:triage"
     if source == "bloodbank":
         return f"bloodbank:{profile}:{bloodbank_kind(first_user)}"
     return f"{source}:{profile}"
@@ -303,7 +306,13 @@ def sweep(base: str = DEFAULT_BASE, home: Path = Path.home() / ".hermes", days: 
             findings.append({"rule": "shared-gateway-key", "subject": c["name"], "severity": "info",
                              "detail": f"one key carries {int(c['share'] * 100)}% of gateway requests ({c['requests']}): "
                                        "profiles sharing it cannot be told apart (FLUME-133)"})
+    sized = sized_triage(since, now)
+    for size, v in (sized.get("by_size") or {}).items():
+        if v["over_budget"]:
+            findings.append({"rule": "triage-over-budget", "subject": f"sized-triage:{size}", "severity": "warn",
+                             "detail": f"{v['over_budget']} of {v['runs']} {size} triage run(s) hit the {m(v['budget'])} budget"})
     return {"generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "window_days": days,
+            "sized_triage": sized,
             "totals": {"hermes_tokens": total, "by_source": dict(sorted(by_source.items(), key=lambda kv: -kv[1])),
                        "candybar_reported_tokens": candybar_tokens,
                        "candybar_share": round(candybar_tokens / total, 3) if total else 0,
@@ -312,6 +321,28 @@ def sweep(base: str = DEFAULT_BASE, home: Path = Path.home() / ".hermes", days: 
             "gateway": gateway, "triggers": triggers[:60], "candybars": cb_rows, "findings": findings, "surges": surges,
             "class_counts": {c: sum(t["class"] == c for t in triggers) + sum(r["class"] == c for r in cb_rows)
                              for c in ("gated-OK", "ungated-wasteful", "useful-but-heavy")}}
+
+
+def sized_triage(since: float, until: float, path: Path | None = None) -> dict:
+    """The sized triage runner's receipts over the window, per t-shirt size (CAND-63): the row 33GOD-167's
+    acceptance (triage under 1M per session) is judged from. Tokens = input + cache + output, aux calls included."""
+    got = triage_receipts([Window("window", since, until)], path)["window"]
+    recs = got.get("receipts") or []
+    by: dict[str, list[dict]] = defaultdict(list)
+    for r in recs:
+        by[r.get("size") or "unsized"].append(r)
+    order = {s: i for i, s in enumerate(SIZES)}
+    out = {}
+    for size, rs in sorted(by.items(), key=lambda kv: (order.get(kv[0], 99), kv[0])):
+        vals = sorted(r["total"] for r in rs)
+        out[size] = {"runs": len(rs), "tickets": len({r["ticket"] for r in rs}), "tokens": sum(vals),
+                     "mean": sum(vals) // len(vals), "p90": vals[max(0, -(-9 * len(vals) // 10) - 1)] if len(vals) >= 10 else None,
+                     "max": vals[-1], "over_budget": sum(bool(r["over_budget"]) for r in rs),
+                     "over_1m": sum(v >= 1_000_000 for v in vals),
+                     "budget": max((r["budget"] or 0 for r in rs), default=0) or None,
+                     "failed": sum(r["outcome"] == "failed" for r in rs)}
+    return {"available": bool(got.get("available")), "reason": got.get("reason"), "runs": len(recs),
+            "tokens": sum(r["total"] for r in recs), "by_size": out}
 
 
 # --- report -------------------------------------------------------------------------------------
@@ -357,6 +388,18 @@ def render(report: dict, previous: dict | None) -> str:
         lines.append(f"| {r['name']}{'' if r['enabled'] else ' (paused)'} | {r['class']} | {r['kind']} | `{r['schedule']}` | "
                      f"{r['runs']} | {r['token_runs']} | {m(r['tokens'])} | {m(r['tokens_per_day'])} | "
                      f"{m(r['tokens_per_wake'])} | {r['why']} |")
+    st = report.get("sized_triage") or {}
+    lines += ["", "## Sized triage runs (krebs triage runner receipts; input + cache + output)", ""]
+    if st.get("by_size"):
+        lines += ["| size | runs | tickets | tokens | mean | p90 | max | over budget | over 1M | failed |",
+                  "|---|---|---|---|---|---|---|---|---|---|"]
+        for size, v in st["by_size"].items():
+            lines.append(f"| {size} | {v['runs']} | {v['tickets']} | {m(v['tokens'])} | {m(v['mean'])} | "
+                         f"{m(v['p90']) if v['p90'] is not None else 'n<10'} | {m(v['max'])} | {v['over_budget']} | "
+                         f"{v['over_1m']} | {v['failed']} |")
+    else:
+        lines.append("No sized triage run in the window." if st.get("available") else
+                     f"Unavailable: {st.get('reason') or 'no receipts'}.")
     gw = report.get("gateway") or {}
     lines += ["", f"## Gateway ledger by consumer ({gw.get('range', '?')}; requests and output tokens only)", ""]
     if gw.get("consumers"):

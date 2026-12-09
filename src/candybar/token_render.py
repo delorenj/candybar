@@ -207,7 +207,7 @@ def meters(key, title, subtitle, pools, note="") -> Chart:
         y = top + n * band + 8
         u = p.get("utilization_percent")
         stale = p.get("stale")
-        label = f"{p.get('account')} · {p.get('window')}"
+        label = f"{p.get('label') or p.get('account')} · {p.get('window')}"
         tip = f"{label}: {u}% used, observed {p.get('observed_at')} ({p.get('age_hours')}h before the window end), resets {p.get('reset_at')}"
         cls = "crit" if (u or 0) >= 90 else "warn" if (u or 0) >= 75 else "s1"
         parts.append(f'<g><title>{esc(tip)}</title><text class="ink" x="{label_w - 10}" y="{y + 13}" font-size="13" text-anchor="end">{esc(label)}</text>'
@@ -218,7 +218,7 @@ def meters(key, title, subtitle, pools, note="") -> Chart:
     if not pools:
         parts.append('<text class="ink2" x="20" y="30" font-size="13">no provider allowance observation available</text>')
     table = [["pool", "used", "observed", "stale", "resets"]] + \
-        [[f"{p.get('account')} {p.get('window')}", f"{p.get('utilization_percent')}%", p.get("observed_at"), "yes" if p.get("stale") else "no", p.get("reset_at")] for p in pools]
+        [[f"{p.get('label') or p.get('account')} {p.get('window')}", f"{p.get('utilization_percent')}%", p.get("observed_at"), "yes" if p.get("stale") else "no", p.get("reset_at")] for p in pools]
     return Chart(key, title, subtitle, _frame(height, "".join(parts)), table, note)
 
 
@@ -262,13 +262,12 @@ def charts_for(s: dict, hist: list[dict]) -> list[Chart]:
                        f"delegate_task children resolved through parent_session_id. {pm['child_share']:.0%} of PM tokens went to subagents.",
                        [(lab(p), p["direct"], p["children"]) for p in pm["projects"][:12]], names=("PM session", "its subagents")))
     tri = s["triage"]
-    stats = f"{tri['n']} tickets · mean {m(tri['mean'])} · median {m(tri['median'])} · p90 {m(tri['p90']) if tri['p90'] else 'n<10'} · {tri['retried']} re-triaged"
-    out.append(hbar("triage", "6 · Triage, per ticket", stats,
+    out.append(hbar("triage", "6 · Triage, per ticket", triage_stats(tri),
                     [(f"{t['ticket']}" + (f" [{t['size']}]" if t.get("size") else ""), t["input"],
-                      f"{t['ticket']} ({t['profile']}): {m(t['input'])}, {t['roots']} triage session(s), {t['calls']} calls, "
-                      f"{m(t['children'])} in subagents; size {t.get('size', 'not observed')}") for t in tri["tickets"][:12]],
-                    note=("By t-shirt size: " + ", ".join(f"{k} n={v['n']} mean {m(v['mean'])}" for k, v in tri["by_size"].items()))
-                    if tri.get("by_size") else "Ticket sizes not observed for this day."))
+                      f"{t['ticket']} ({t['profile']}, {t.get('path') or 'bloodbank'} path): {m(t['input'])} inclusive, "
+                      f"{m(t['direct'])} root, {m(t['children'])} in subagents; {t['roots']} triage session(s), {t['calls']} calls; "
+                      f"size {t.get('size', 'not observed')}") for t in tri["tickets"][:12]],
+                    note=triage_note(tri)))
     disp = s["dispatch"]
     out.append(hbar("dispatch", "7 · Dispatch / implementation, per ticket",
                     f"{disp['n']} tickets · mean {m(disp['mean'])} · median {m(disp['median'])}",
@@ -299,7 +298,9 @@ def charts_for(s: dict, hist: list[dict]) -> list[Chart]:
     al = s.get("allowance") or {}
     out.append(meters("allowance", "12 · Subscription allowance per pool (provider-reported)",
                       "Context only: utilisation is what the provider reported, never derived from token counts.",
-                      al.get("pools") or [], note=al.get("reason") or ""))
+                      al.get("pools") or [], note=al.get("reason") or (
+                          "No observation in the 10 days before the day's end for: " + ", ".join(al["missing"]) + "."
+                          if al.get("missing") else "")))
     un = s.get("unclassified")
     if un is not None:
         sigs = un.get("signatures") or []
@@ -353,6 +354,39 @@ def saving(a: dict) -> str:
     return f"{m(a['saving_low'])}-{m(a['saving_high'])}" if a.get("saving_high") else "not estimated"
 
 
+def triage_stats(tri: dict) -> str:
+    """The triage subtitle: the inclusive per-ticket figures, then root-only, then the two paths."""
+    p90 = m(tri["p90"]) if tri.get("p90") else "n<10"
+    line = (f"{tri['n']} tickets · inclusive mean {m(tri['mean'])} · median {m(tri['median'])} · p90 {p90}"
+            f" · {tri['retried']} re-triaged")
+    root = tri.get("root") or {}
+    if root.get("mean") is not None:
+        line += f" · root-only mean {m(root['mean'])}"
+    paths = tri.get("by_path") or {}
+    if paths:
+        line += " · " + ", ".join(f"{'sized runner' if k == 'sized' else 'bloodbank (legacy)'} n={v['n']} mean {m(v['mean'])}"
+                                  for k, v in paths.items())
+    return line + "."
+
+
+def triage_note(tri: dict) -> str:
+    parts = []
+    if tri.get("definition"):
+        parts.append("Per ticket = " + tri["definition"].split("= ", 1)[-1] + ".")
+    if tri.get("by_size"):
+        parts.append("By t-shirt size: " + ", ".join(f"{k} n={v['n']} mean {m(v['mean'])}" for k, v in tri["by_size"].items()) + ".")
+    else:
+        parts.append("Ticket sizes not observed for this day.")
+    rec = tri.get("receipts") or {}
+    if rec.get("receipts"):
+        parts.append(f"Sized runner receipts: {rec['receipts']} ticket run(s), {rec['tickets']} tickets, {m(rec['total'])} incl. output, "
+                     f"{rec['over_budget']} over budget; by size: "
+                     + ", ".join(f"{k} n={v['n']} mean {m(v['mean'])}" + (f" (budget {m(v['budget'])})" if v.get("budget") else "")
+                                 for k, v in rec["by_size"].items())
+                     + "; outcomes: " + ", ".join(f"{k} {v}" for k, v in list(rec["outcomes"].items())[:4]) + ".")
+    return " ".join(parts)
+
+
 def kpis(s: dict) -> list[tuple[str, str, str]]:
     tr = s["analysis"]["trend"]["total"]
     if tr.get("dow") is not None:
@@ -365,7 +399,8 @@ def kpis(s: dict) -> list[tuple[str, str, str]]:
     tri = s["triage"]
     return [("Hermes tokens", m(s["totals"]["hermes_input"]), f"7-day mean {m(tr.get('rolling7'))} · {wow}"),
             ("PM + director desks", m(pm["total"]), f"{pm['share']:.0%} of Hermes · {pm['child_share']:.0%} in subagents"),
-            ("Triage per ticket", m(tri["mean"]), f"median {m(tri['median'])} · {tri['n']} tickets"),
+            ("Triage per ticket", m(tri["mean"]), f"median {m(tri['median'])} · {tri['n']} tickets"
+             + (f" · sized runner mean {m(tri['by_path']['sized']['mean'])}" if (tri.get("by_path") or {}).get("sized") else "")),
             ("Scheduled (Candybar)", m(s["scheduled"]["candybar_tokens"]), f"{s['scheduled']['candybar_tokens'] / (s['totals']['hermes_input'] or 1):.1%} of Hermes"),
             ("Preamble per call", m(s["preamble"]["median"]), f"proxy, n={s['preamble']['n']}"),
             ("Gateway requests", f"{(s.get('gateway') or {}).get('requests', 0):,}" if (s.get("gateway") or {}).get("available") else "-",

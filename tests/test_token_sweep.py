@@ -148,3 +148,27 @@ def test_a_shared_gateway_key_is_flagged_and_a_dead_gateway_degrades(tmp_path):
     assert "aai:hermes-penny" not in str([f for f in report["findings"] if f["rule"] == "shared-gateway-key"])
     down = sweep.sweep(base="unused", home=tmp_path, days=7, now=NOW, rows=[], gateway={"error": "OSError: no tokies"})
     assert "Unavailable: OSError: no tokies" in sweep.render(down, None)
+
+
+def test_sized_triage_is_a_triage_trigger_and_gets_its_own_row(tmp_path, monkeypatch):
+    sized = "Triage the ticket TOLT-45 at size XL (policy triage-policy.v1 f2357830948c, run 7065f7e05eec)."
+    assert sweep.trigger_key("tolt-pm", "oneshot", None, sized) == "oneshot:tolt-pm:triage"
+    assert sweep.trigger_key("tolt-pm", "tool", None, sized) == "tool:tolt-pm:triage"
+    assert sweep.trigger_key("tolt-pm", "oneshot", None, "weekly pass") == "oneshot:tolt-pm"
+    state = tmp_path / "triage"
+    state.mkdir()
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW - 3600))
+    rec = lambda size, total, over=False: json.dumps({
+        "ts": stamp, "key": f"T-{total}", "size": size, "outcome": "triaged", "tokens_total": total,
+        "runs": [{"size": size, "token_budget": 100_000, "over_budget": over, "session_id": "s",
+                  "tokens": {"input_side": total, "output": 0, "total": total, "calls": 1}}]})
+    (state / "receipts.jsonl").write_text("\n".join([rec("XS", 3000), rec("XS", 5000), rec("XL", 120_000, True)]) + "\n")
+    monkeypatch.setenv("TRIAGE_STATE_DIR", str(state))
+    make_profile(tmp_path, "tolt-pm", [{"source": "oneshot", "tokens": 9000, "at": NOW - 3600, "user": sized}])
+    report = sweep.sweep(base="unused", home=tmp_path, days=7, now=NOW, rows=[], gateway={})
+    assert "oneshot:tolt-pm:triage" in {t["trigger"] for t in report["triggers"]}
+    st = report["sized_triage"]
+    assert st["runs"] == 3 and list(st["by_size"]) == ["XS", "XL"]
+    assert st["by_size"]["XS"]["mean"] == 4000 and st["by_size"]["XL"]["over_budget"] == 1
+    assert ("triage-over-budget", "sized-triage:XL") in {(f["rule"], f["subject"]) for f in report["findings"]}
+    assert "## Sized triage runs" in sweep.render(report, None)
