@@ -20,7 +20,6 @@
       "provisioning_state": "provisioned"
     }
   },
-  "status": "active",
   "source_artifacts": [],
   "template": {
     "commonproject": {
