@@ -57,6 +57,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from dataclasses import replace as dataclass_replace
 from datetime import UTC, datetime, timedelta, tzinfo
@@ -269,6 +270,7 @@ class Executor:
         origin: Callable[[UUID], Awaitable[str | None]] | None = None,
         fence_spawn: Callable[[str], Awaitable[bool]] | None = None,
         origin_timeout: float = 2.5,
+        admission: Callable[[str], AbstractAsyncContextManager[bool]] | None = None,
     ) -> None:
         """`entrypoint` resolves what to run: the bare entrypoint path (a `str`,
         the exec default) or the stored runner dict (Story 7.3), None when the
@@ -284,6 +286,7 @@ class Executor:
         stale scheduled command runs as-is (pre-7.11 behaviour).
         `command_max_age` is the staleness bound (AD-9); `now` the clock it
         is judged against."""
+        self._admission = admission
         self._origin = origin
         self._origin_timeout = origin_timeout
         self._fence_spawn = fence_spawn
@@ -346,7 +349,18 @@ class Executor:
         # one key both pass the dedupe read and both execute (Story 2.1).
         self._inflight.add(key)
         try:
-            await self._handle_claimed(envelope, key, msg)
+            if self._admission is None:
+                await self._handle_claimed(envelope, key, msg)
+            else:
+                try:
+                    async with self._admission(key) as owned:
+                        if not owned:
+                            await msg.nak(delay=5)  # type: ignore[attr-defined]
+                            return
+                        await self._handle_claimed(envelope, key, msg)
+                except Exception:
+                    log.exception("invocation admission failed for %s", key)
+                    await msg.nak(delay=1)  # type: ignore[attr-defined]
         finally:
             self._inflight.discard(key)
 

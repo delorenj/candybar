@@ -289,7 +289,9 @@ infra-doctor's `candybar-watchdog-alive` file_age probe watches. Install with
 ### Deploying (a pair)
 
 Any change that touches the daemon redeploys both halves, container first, so
-a new migration is applied before the executor's guard looks:
+a new migration is applied before the executor's guard looks. For CAND-64/0011,
+the required [stop-and-drain rollout fence](#host-executor-story-72-ad-17)
+precedes the container step; this generic order alone is not safe:
 
 ```bash
 ~/docker/stacks/_lib/op-inject.sh deploy/.env.template deploy/.env   # gitignored, mode 600

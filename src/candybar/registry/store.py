@@ -7,6 +7,7 @@ other module under src/candybar/ may import sqlalchemy or psycopg.
 
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import AsyncIterator, Collection
 from contextlib import asynccontextmanager
@@ -688,6 +689,24 @@ async def claim_invocation(session: AsyncSession, claim: InvocationClaim) -> Non
         if "invocations_idempotency_key_key" in str(exc):
             raise DuplicateInvocationError(claim.idempotency_key) from exc
         raise
+
+
+@asynccontextmanager
+async def invocation_admission(engine: AsyncEngine, key: str) -> AsyncIterator[bool]:
+    """Hold a transaction-scoped PG lock on a dedicated backend until handling ends.
+
+    WARNING: incomplete WIP, not a safe ownership fence. Losing the DB
+    backend releases this lock while the runner can remain active; another
+    executor may then enter. Do not deploy until ownership-loss is repaired.
+    The lock transaction is distinct from registry writes. Hash collisions only
+    defer an unrelated key, never admit duplicate work. The session must stay
+    connected for the entire handling interval.
+    """
+    digest = hashlib.sha256(("candybar-invocation:" + key).encode()).digest()
+    lock_id = int.from_bytes(digest[:8], "big", signed=True)
+    async with engine.connect() as conn, conn.begin():
+        result = await conn.execute(text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": lock_id})
+        yield bool(result.scalar_one())
 
 
 async def fence_invocation_spawn(session: AsyncSession, key: str) -> bool:
