@@ -85,12 +85,14 @@ class Invocation(Base):
 
     # id IS the invocation_id carried by the invoke command / lifecycle events.
     id: Mapped[UUID] = mapped_column(primary_key=True)
-    candybar_id: Mapped[UUID] = mapped_column(
-        ForeignKey("candybars.id", ondelete="CASCADE"), nullable=False
-    )
+    candybar_id: Mapped[UUID] = mapped_column(nullable=False)
     trigger: Mapped[str] = mapped_column(Text, nullable=False)
     tick_id: Mapped[str | None] = mapped_column(Text)
     idempotency_key: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    # NULL captured marker denotes a pre-migration row; true with NULL project
+    # records a deliberately unknown origin.
+    project_captured: Mapped[bool | None] = mapped_column(nullable=True)
+    origin_project: Mapped[str | None] = mapped_column(Text, nullable=True)
     result: Mapped[str | None] = mapped_column(Text)  # null until terminal
     exit_code: Mapped[int | None] = mapped_column()
     runtime_ms: Mapped[int | None] = mapped_column()

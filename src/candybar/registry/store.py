@@ -607,6 +607,7 @@ class TerminalInvocation:
     gpu_load: float = 0.0
     # CPU core-seconds the runner measured; None = not measured (migration 0010).
     cpu_seconds: float | None = None
+    origin_project: str | None = None
 
 
 @dataclass(frozen=True)
@@ -619,10 +620,13 @@ class InvocationClaim:
     tick_id: str | None
     idempotency_key: str
     started_at: datetime
+    project_captured: bool | None = None
+    origin_project: str | None = None
 
 
 async def _bump_counters(
-    session: AsyncSession, candybar_id: UUID, *, invoked: int, successful: int, now: datetime
+    session: AsyncSession, candybar_id: UUID, *, invoked: int, successful: int, now: datetime,
+    missing_ok: bool = False,
 ) -> None:
     """Atomic in-database increment (never an ORM read-modify-write).
 
@@ -640,7 +644,7 @@ async def _bump_counters(
         )
         .execution_options(synchronize_session=False)
     )
-    if bumped.rowcount == 0:
+    if bumped.rowcount == 0 and not missing_ok:
         raise KeyError(f"unknown candybar: {candybar_id}")
 
 
@@ -665,6 +669,8 @@ async def claim_invocation(session: AsyncSession, claim: InvocationClaim) -> Non
             trigger=claim.trigger,
             tick_id=claim.tick_id,
             idempotency_key=claim.idempotency_key,
+            project_captured=claim.project_captured,
+            origin_project=claim.origin_project,
             result=None,
             token_spend=0,
             memory_peak_bytes=0,
@@ -731,7 +737,7 @@ async def record_terminal_invocation(session: AsyncSession, record: TerminalInvo
     )
     if finalized.rowcount == 1:
         await _bump_counters(
-            session, record.candybar_id, invoked=0, successful=successful, now=now
+            session, record.candybar_id, invoked=0, successful=successful, now=now, missing_ok=True
         )
         return
     if await invocation_by_key(session, record.idempotency_key) is not None:

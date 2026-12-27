@@ -145,6 +145,7 @@ def build_candybar_invoked(
     invocation_id: UUID,
     trigger: str,
     tick_id: str | None,
+    project: str | None = None,
     correlationid: UUID | None = None,
     causationid: UUID | None = None,
     event_id: UUID | None = None,
@@ -164,6 +165,7 @@ def build_candybar_invoked(
             invocation_id=invocation_id,
             trigger=trigger,  # type: ignore[arg-type]
             tick_id=tick_id,
+            project=project,
         ),
     )
 
@@ -177,6 +179,7 @@ def build_candybar_completed(
     tick_id: str | None,
     exit_code: int,
     runtime_ms: int,
+    project: str | None = None,
     metrics: InvocationMetrics | None = None,
     correlationid: UUID | None = None,
     causationid: UUID | None = None,
@@ -197,6 +200,7 @@ def build_candybar_completed(
             invocation_id=invocation_id,
             trigger=trigger,  # type: ignore[arg-type]
             tick_id=tick_id,
+            project=project,
             exit_code=exit_code,
             runtime_ms=runtime_ms,
             metrics=metrics or InvocationMetrics(),
@@ -215,6 +219,7 @@ def build_candybar_failed(
     runtime_ms: int | None = None,
     message: str | None = None,
     stderr: str = "",
+    project: str | None = None,
     metrics: InvocationMetrics | None = None,
     correlationid: UUID | None = None,
     causationid: UUID | None = None,
@@ -241,6 +246,7 @@ def build_candybar_failed(
             invocation_id=invocation_id,
             trigger=trigger,  # type: ignore[arg-type]
             tick_id=tick_id,
+            project=project,
             exit_code=exit_code,
             runtime_ms=runtime_ms,
             error=detail,

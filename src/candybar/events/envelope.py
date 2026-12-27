@@ -151,6 +151,11 @@ class InvocationIdentity(BaseModel):
     invocation_id: UUID
     trigger: Literal["scheduled", "manual", "misfire"]
     tick_id: TickId | None
+    project: str | None = Field(
+        default=None, min_length=1, max_length=128,
+        pattern=r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$",
+        exclude_if=lambda value: value is None,
+    )
 
 
 class CandybarInvokedData(InvocationIdentity):

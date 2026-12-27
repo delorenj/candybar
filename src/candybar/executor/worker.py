@@ -195,6 +195,7 @@ def terminal_event_for(cmd: CandybarInvokeCommand, rec: TerminalInvocation) -> E
         "invocation_id": rec.invocation_id,
         "trigger": rec.trigger,
         "tick_id": rec.tick_id,
+        "project": rec.origin_project,
         "correlationid": cmd.correlationid,
         "causationid": cmd.command_id,
         "event_id": event_id,
@@ -237,6 +238,7 @@ def record_from_row(row: Invocation) -> TerminalInvocation:
         cpu_load=row.cpu_load or 0.0,
         cpu_seconds=row.cpu_seconds,
         gpu_load=row.gpu_load or 0.0,
+        origin_project=row.origin_project if row.project_captured else None,
     )
 
 
@@ -262,6 +264,7 @@ class Executor:
         skip_set: Callable[[UUID, tzinfo, datetime, datetime], Awaitable[SkipSet]] | None = None,
         command_max_age: timedelta = COMMAND_MAX_AGE,
         now: Callable[[], datetime] | None = None,
+        origin: Callable[[UUID], Awaitable[str | None]] | None = None,
     ) -> None:
         """`entrypoint` resolves what to run: the bare entrypoint path (a `str`,
         the exec default) or the stored runner dict (Story 7.3), None when the
@@ -277,6 +280,7 @@ class Executor:
         stale scheduled command runs as-is (pre-7.11 behaviour).
         `command_max_age` is the staleness bound (AD-9); `now` the clock it
         is judged against."""
+        self._origin = origin
         self._command_max_age = command_max_age
         self._now = now or (lambda: datetime.now(UTC))
         self._on_failure = on_failure
@@ -369,6 +373,10 @@ class Executor:
         failed. Finalize it `fail` as abandoned, never re-executing, unless the
         candybar opted in with the `retry-on-abandon` tag.
         """
+        if row.project_captured and not await self._publish_invoked(
+            envelope, row.id, row.trigger, row.tick_id, row.origin_project, msg
+        ):
+            return
         try:
             retry = await self._retry_allowed(row.candybar_id, msg)
         except Exception:
@@ -380,7 +388,11 @@ class Executor:
             retry = False
         if retry:
             log.warning("re-running lost invocation %s (%s opted in)", row.id, RETRY_ON_ABANDON_TAG)
-            await self._execute(envelope, key, msg, invocation_id=row.id, claimed=True)
+            await self._execute(
+                envelope, key, msg, invocation_id=row.id, claimed=True,
+                captured_project=row.origin_project if row.project_captured else None,
+                invoked_published=True, claimed_trigger=row.trigger,
+            )
             return
         log.warning("invocation %s was lost mid-run; recording it abandoned", row.id)
         rec = TerminalInvocation(
@@ -398,6 +410,7 @@ class Executor:
             cost_usd=None,
             started_at=row.started_at,
             finished_at=datetime.now(UTC),
+            origin_project=row.origin_project if row.project_captured else None,
         )
         await self._finalize(rec, envelope, key, msg)
 
@@ -418,6 +431,9 @@ class Executor:
         *,
         invocation_id: UUID,
         claimed: bool = False,
+        captured_project: str | None = None,
+        invoked_published: bool = False,
+        claimed_trigger: str | None = None,
     ) -> None:
         """Look up, claim, spawn, then finalize. `claimed`: the row already exists."""
         try:
@@ -443,8 +459,8 @@ class Executor:
         # Judge backlog BEFORE occupying the overlap slot. An older command
         # that will be coalesced must not briefly block the current fire while
         # it waits on the schedule/skip reads.
-        trigger = envelope.data.trigger
-        if trigger == "scheduled":
+        trigger = claimed_trigger if claimed_trigger is not None else envelope.data.trigger
+        if trigger == "scheduled" and not claimed:
             try:
                 decision = await self._backlog_decision(envelope)
             except Exception:
@@ -469,7 +485,8 @@ class Executor:
         try:
             await self._execute_live(
                 envelope, key, msg, entrypoint=entrypoint, invocation_id=invocation_id,
-                claimed=claimed, trigger=trigger,
+                claimed=claimed, trigger=trigger, captured_project=captured_project,
+                invoked_published=invoked_published,
             )
         finally:
             self._live.discard(candybar_id)
@@ -484,6 +501,8 @@ class Executor:
         invocation_id: UUID,
         claimed: bool,
         trigger: str,
+        captured_project: str | None,
+        invoked_published: bool,
     ) -> None:
         """The rest of `_execute`, holding the candybar's AD-20 overlap slot."""
         # A systemd unit may be busy with a run this process did not start (a
@@ -518,27 +537,15 @@ class Executor:
             await msg.nak()  # type: ignore[attr-defined]
             return
 
-        try:
-            await self._publish(
-                build_candybar_invoked(
-                    candybar_id=envelope.data.candybar_id,
-                    name=envelope.data.name,
-                    invocation_id=invocation_id,
-                    trigger=trigger,
-                    tick_id=envelope.data.tick_id,
-                    correlationid=envelope.correlationid,
-                    causationid=envelope.command_id,
-                    event_id=lifecycle_event_id("invoked", invocation_id),
-                )
-            )
-        except Exception:
-            log.exception("failed to publish invoked for %s; requesting redelivery", key)
-            await msg.nak(delay=1)  # type: ignore[attr-defined]
-            return
-
         if not claimed and self._claim is not None:
-            # Hard-kill safety: the running row commits BEFORE the spawn, so a
-            # redelivery after a SIGKILL/OOM finds it instead of re-running.
+            # Snapshot identity in the same committed row as the execution claim.
+            # Failure to resolve identity does not block the job.
+            if self._origin is not None:
+                try:
+                    captured_project = await self._origin(envelope.data.candybar_id)
+                except Exception:
+                    log.warning("origin lookup failed for %s", key, exc_info=True)
+                    captured_project = None
             try:
                 won = await self._claim(
                     InvocationClaim(
@@ -548,16 +555,25 @@ class Executor:
                         tick_id=envelope.data.tick_id,
                         idempotency_key=key,
                         started_at=datetime.now(UTC),
+                        project_captured=True,
+                        origin_project=captured_project,
                     )
                 )
             except Exception:
-                # e.g. the candybar was deleted after the lookup (KeyError).
                 log.exception("claim failed for %s; requesting redelivery", key)
                 await msg.nak(delay=1)  # type: ignore[attr-defined]
                 return
             if not won:
                 await self._lost_claim_race(envelope, key, msg)
                 return
+        # No durable claim means no durable attribution: compatibility callers
+        # without a claim may execute, but must never emit a guessed origin.
+        if self._claim is None and not claimed:
+            captured_project = None
+        if not invoked_published and not await self._publish_invoked(
+            envelope, invocation_id, trigger, envelope.data.tick_id, captured_project, msg
+        ):
+            return
 
         # A str is the bare-entrypoint exec default; a dict is a runner (7.3).
         target = {"entrypoint": entrypoint} if isinstance(entrypoint, str) else {"runner": entrypoint}
@@ -599,6 +615,7 @@ class Executor:
             cpu_load=outcome.cpu_load,
             cpu_seconds=outcome.cpu_seconds,
             gpu_load=outcome.gpu_load,
+            origin_project=captured_project,
         )
         await self._finalize(
             rec,
@@ -607,6 +624,24 @@ class Executor:
             msg,
             hook=entrypoint if isinstance(entrypoint, dict) else None,
         )
+
+    async def _publish_invoked(
+        self, cmd: CandybarInvokeCommand, invocation_id: UUID, trigger: str,
+        tick_id: str | None, project: str | None, msg: object,
+    ) -> bool:
+        try:
+            await self._publish(build_candybar_invoked(
+                candybar_id=cmd.data.candybar_id, name=cmd.data.name,
+                invocation_id=invocation_id, trigger=trigger, tick_id=tick_id,
+                project=project, correlationid=cmd.correlationid,
+                causationid=cmd.command_id,
+                event_id=lifecycle_event_id("invoked", invocation_id),
+            ))
+            return True
+        except Exception:
+            log.exception("invoked publish failed for %s; requesting redelivery", cmd.idempotency_key)
+            await msg.nak(delay=1)  # type: ignore[attr-defined]
+            return False
 
     async def _lost_claim_race(self, envelope: CandybarInvokeCommand, key: str, msg: object) -> None:
         """Another delivery claimed this key between our dedupe read and claim."""

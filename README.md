@@ -720,7 +720,13 @@ The api role publishes one `bloodbank.cmd.cron.candybar.invoke` command with
 invocation row, registry counters, metrics, and `invoked`/`completed`/`failed`
 facts all carry `trigger=manual`, and the child sees `CANDYBAR_TRIGGER=manual`
 (with an empty `CANDYBAR_TICK_ID`). Every run is a new invocation. The CLI
-returns once the command is accepted, not when the job finishes. Unknown id → 404,
+returns once the command is accepted, not when the job finishes. Invocation
+lifecycle facts carry `data.project` only when the single `project:<id>` tag
+exactly matches PJangler's registry. The executor snapshots known or unknown
+with its pre-spawn claim; changes to bindings cannot reattribute a claimed run.
+Registry lookup failure leaves the project unknown, and scheduler ticks have
+no project. Deploy only after the matching Bloodbank schemas are available.
+Unknown id → 404,
 malformed id → 422, bus down → 503: each prints the problem+json body and
 exits 1. Needs the `api` and `executor` roles running.
 

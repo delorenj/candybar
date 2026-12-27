@@ -52,6 +52,13 @@
         "invocation_id": {
           "$ref": "../../_common/types.v1.json#/$defs/uuid"
         },
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+          "description": "Exact registered origin project captured for this invocation."
+        },
         "trigger": {
           "enum": ["scheduled", "manual", "misfire"]
         },

@@ -21,6 +21,7 @@ from nats.errors import TimeoutError as NatsTimeoutError
 from nats.js.api import AckPolicy, ConsumerConfig, DeliverPolicy
 from nats.js.errors import NotFoundError
 
+from ..attribution import resolve_origin
 from ..bus import NatsEventSink, connect_nats, nats_url
 from ..dispatcher.schedule import SkipSet, group_skips, widen_skip_window
 from ..registry.models import Invocation
@@ -139,6 +140,11 @@ async def _run_executor(stop: asyncio.Event) -> None:
             except DuplicateInvocationError:
                 return False
 
+        async def origin(candybar_id) -> str | None:
+            async with session_scope(engine) as session:
+                tags = await candybar_tags(session, candybar_id)
+            return await resolve_origin(tags or [])
+
         async def enabled(candybar_id) -> bool | None:
             async with session_scope(engine) as session:
                 return await candybar_enabled(session, candybar_id)
@@ -175,6 +181,7 @@ async def _run_executor(stop: asyncio.Event) -> None:
             publish=sink.publish,
             registry=registry,
             claim=claim,
+            origin=origin,
             retry_abandoned=retry_abandoned,
             enabled=enabled,
             unit_busy=unit_busy,
