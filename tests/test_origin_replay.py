@@ -31,7 +31,15 @@ class Store(ClaimingStore):
             row.origin_project = claim.origin_project
             row.trigger = claim.trigger
             row.tick_id = claim.tick_id
+            row.launch_state = "pending"
         return won
+
+    async def fence(self, key):
+        row = self.rows[key]
+        if row.launch_state != "pending" or row.result is not None:
+            return False
+        row.launch_state = "started"
+        return True
 
     async def record(self, rec):
         row = self.rows[rec.idempotency_key]
@@ -59,7 +67,7 @@ def test_worker_matrix() -> None:
 
         executor = Executor(by_key=store.by_key, entrypoint=store.get_entrypoint,
                             record=store.record, publish=bus.publish, run=run,
-                            claim=store.claim, origin=origin)
+                            claim=store.claim, fence_spawn=store.fence, origin=origin)
         cmd = make_command(trigger=trigger, tick_id=None if trigger == "manual" else "tick:29883000")
         msg = FakeMsg(cmd.model_dump_json().encode())
         await executor.handle_message(msg)
@@ -106,20 +114,21 @@ def test_publish_failure_replay_keeps_snapshot(project, phase) -> None:
 
         worker = Executor(by_key=store.by_key, entrypoint=store.get_entrypoint,
                           record=store.record, publish=publish, run=execute,
-                          claim=store.claim, origin=origin)
+                          claim=store.claim, fence_spawn=store.fence, origin=origin)
         cmd = make_command()
         first = FakeMsg(cmd.model_dump_json().encode())
         await worker.handle_message(first)
         assert first.naks and not first.acked
         current[0] = "other"
-        store.entrypoint = None
+        if phase == "terminal":
+            store.entrypoint = None
         second = FakeMsg(cmd.model_dump_json().encode())
         await worker.handle_message(second)
         assert second.acked == 1
         assert calls.count("lookup") == 1
-        assert calls.count("spawn") == (0 if phase == "invoked" else 1)
+        assert calls.count("spawn") == 1
         assert all(e.data.project == project for e in events)
-        assert events[-1].id == lifecycle_event_id("fail" if phase == "invoked" else "success", cmd.data.invocation_id)
+        assert events[-1].id == lifecycle_event_id("success", cmd.data.invocation_id)
     asyncio.run(scenario())
 
 
@@ -175,6 +184,81 @@ def test_identity_failure_does_not_block_execution() -> None:
         msg = FakeMsg(cmd.model_dump_json().encode())
         await worker.handle_message(msg)
         assert msg.acked == 1 and len(calls) == 1
+        assert store.rows[cmd.idempotency_key].project_captured is True
+        assert all(event.data.project is None for event in bus.events)
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("project", [None, "genesis"])
+def test_crash_after_spawn_fence_never_executes_again(project) -> None:
+    async def scenario() -> None:
+        store, bus = Store(), FakeBus()
+        cmd = make_command()
+        row = make_row(cmd.idempotency_key, result=None)
+        row.project_captured = True
+        row.origin_project = project
+        row.launch_state = "started"
+        store.rows[cmd.idempotency_key] = row
+        runs = []
+
+        async def run(**kwargs):
+            runs.append(1)
+            return make_outcome()
+
+        worker = Executor(by_key=store.by_key, entrypoint=store.get_entrypoint,
+                          record=store.record, publish=bus.publish, claim=store.claim,
+                          fence_spawn=store.fence, run=run)
+        msg = FakeMsg(cmd.model_dump_json().encode())
+        await worker.handle_message(msg)
+        assert msg.acked == 1 and not runs and row.result == "fail"
+        assert all(event.data.project == project for event in bus.events)
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("project", [None, "genesis"])
+def test_deleted_after_retry_decision_finalizes_snapshot(project) -> None:
+    async def scenario() -> None:
+        store, bus = Store(), FakeBus()
+        cmd = make_command()
+        row = make_row(cmd.idempotency_key, result=None)
+        row.project_captured = True
+        row.origin_project = project
+        row.launch_state = "started"
+        store.rows[cmd.idempotency_key] = row
+
+        async def retry(cid):
+            store.entrypoint = None
+            return True
+
+        worker = Executor(by_key=store.by_key, entrypoint=store.get_entrypoint,
+                          record=store.record, publish=bus.publish, claim=store.claim,
+                          fence_spawn=store.fence, retry_abandoned=retry)
+        msg = FakeMsg(cmd.model_dump_json().encode())
+        await worker.handle_message(msg)
+        assert msg.acked == 1 and not msg.termed
+        assert row.result == "fail" and bus.events[-1].data.project == project
+    asyncio.run(scenario())
+
+
+def test_stalled_identity_lookup_is_bounded() -> None:
+    async def scenario() -> None:
+        store, bus = Store(), FakeBus()
+        runs = []
+
+        async def origin(cid):
+            await asyncio.Event().wait()
+
+        async def run(**kwargs):
+            runs.append(1)
+            return make_outcome()
+
+        worker = Executor(by_key=store.by_key, entrypoint=store.get_entrypoint,
+                          record=store.record, publish=bus.publish, claim=store.claim,
+                          fence_spawn=store.fence, origin=origin, origin_timeout=0.01, run=run)
+        cmd = make_command()
+        msg = FakeMsg(cmd.model_dump_json().encode())
+        await asyncio.wait_for(worker.handle_message(msg), timeout=1)
+        assert msg.acked == 1 and runs == [1]
         assert store.rows[cmd.idempotency_key].project_captured is True
         assert all(event.data.project is None for event in bus.events)
     asyncio.run(scenario())

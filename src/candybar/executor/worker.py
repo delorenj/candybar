@@ -53,10 +53,12 @@ stored or published (`candybar.text.scrub_text`).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from dataclasses import replace as dataclass_replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from uuid import UUID, uuid5
 
@@ -265,6 +267,8 @@ class Executor:
         command_max_age: timedelta = COMMAND_MAX_AGE,
         now: Callable[[], datetime] | None = None,
         origin: Callable[[UUID], Awaitable[str | None]] | None = None,
+        fence_spawn: Callable[[str], Awaitable[bool]] | None = None,
+        origin_timeout: float = 2.5,
     ) -> None:
         """`entrypoint` resolves what to run: the bare entrypoint path (a `str`,
         the exec default) or the stored runner dict (Story 7.3), None when the
@@ -281,6 +285,8 @@ class Executor:
         `command_max_age` is the staleness bound (AD-9); `now` the clock it
         is judged against."""
         self._origin = origin
+        self._origin_timeout = origin_timeout
+        self._fence_spawn = fence_spawn
         self._command_max_age = command_max_age
         self._now = now or (lambda: datetime.now(UTC))
         self._on_failure = on_failure
@@ -373,6 +379,17 @@ class Executor:
         failed. Finalize it `fail` as abandoned, never re-executing, unless the
         candybar opted in with the `retry-on-abandon` tag.
         """
+        if row.launch_state == "pending":
+            if not await self._publish_invoked(
+                envelope, row.id, row.trigger, row.tick_id, row.origin_project, msg
+            ):
+                return
+            await self._execute(
+                envelope, key, msg, invocation_id=row.id, claimed=True,
+                captured_project=row.origin_project, claimed_trigger=row.trigger,
+                claimed_row=row, pending_published=True,
+            )
+            return
         if row.project_captured and not await self._publish_invoked(
             envelope, row.id, row.trigger, row.tick_id, row.origin_project, msg
         ):
@@ -391,7 +408,7 @@ class Executor:
             await self._execute(
                 envelope, key, msg, invocation_id=row.id, claimed=True,
                 captured_project=row.origin_project if row.project_captured else None,
-                invoked_published=True, claimed_trigger=row.trigger,
+                invoked_published=True, claimed_trigger=row.trigger, claimed_row=row,
             )
             return
         log.warning("invocation %s was lost mid-run; recording it abandoned", row.id)
@@ -434,6 +451,8 @@ class Executor:
         captured_project: str | None = None,
         invoked_published: bool = False,
         claimed_trigger: str | None = None,
+        claimed_row: Invocation | None = None,
+        pending_published: bool = False,
     ) -> None:
         """Look up, claim, spawn, then finalize. `claimed`: the row already exists."""
         try:
@@ -443,7 +462,24 @@ class Executor:
             await msg.nak(delay=1)  # type: ignore[attr-defined]
             return
         if entrypoint is None:
-            await self._fail_unknown_candybar(envelope, msg)
+            if claimed_row is not None:
+                if claimed_row.launch_state == "pending" and self._fence_spawn is not None:
+                    try:
+                        fenced = await self._fence_spawn(key)
+                    except Exception:
+                        log.exception("deletion fence failed for %s", key)
+                        await msg.nak(delay=1)  # type: ignore[attr-defined]
+                        return
+                    if not fenced:
+                        await msg.nak(delay=5)  # type: ignore[attr-defined]
+                        return
+                rec = record_from_row(claimed_row)
+                rec = dataclass_replace(rec, result="fail", exit_code=None, runtime_ms=None,
+                                        error_message=f"unknown candybar: {claimed_row.candybar_id}",
+                                        finished_at=datetime.now(UTC))
+                await self._finalize(rec, envelope, key, msg)
+            else:
+                await self._fail_unknown_candybar(envelope, msg)
             return
         if not claimed and envelope.data.trigger != "manual" and self._enabled is not None:
             try:
@@ -479,14 +515,17 @@ class Executor:
         # both pass. The slot covers everything below and is always released.
         candybar_id = envelope.data.candybar_id
         if candybar_id in self._live:
-            await self._skip(envelope, key, msg, SKIP_OVERLAP)
+            if claimed:
+                await msg.nak(delay=5)  # type: ignore[attr-defined]
+            else:
+                await self._skip(envelope, key, msg, SKIP_OVERLAP)
             return
         self._live.add(candybar_id)
         try:
             await self._execute_live(
                 envelope, key, msg, entrypoint=entrypoint, invocation_id=invocation_id,
                 claimed=claimed, trigger=trigger, captured_project=captured_project,
-                invoked_published=invoked_published,
+                invoked_published=invoked_published, pending_published=pending_published,
             )
         finally:
             self._live.discard(candybar_id)
@@ -503,6 +542,7 @@ class Executor:
         trigger: str,
         captured_project: str | None,
         invoked_published: bool,
+        pending_published: bool,
     ) -> None:
         """The rest of `_execute`, holding the candybar's AD-20 overlap slot."""
         # A systemd unit may be busy with a run this process did not start (a
@@ -525,7 +565,10 @@ class Executor:
                 await msg.nak(delay=1)  # type: ignore[attr-defined]
                 return
             if busy:
-                await self._skip(envelope, key, msg, SKIP_OVERLAP)
+                if claimed:
+                    await msg.nak(delay=5)  # type: ignore[attr-defined]
+                else:
+                    await self._skip(envelope, key, msg, SKIP_OVERLAP)
                 return
 
         if self.registry.stopping:
@@ -542,7 +585,9 @@ class Executor:
             # Failure to resolve identity does not block the job.
             if self._origin is not None:
                 try:
-                    captured_project = await self._origin(envelope.data.candybar_id)
+                    captured_project = await asyncio.wait_for(
+                        self._origin(envelope.data.candybar_id), timeout=self._origin_timeout
+                    )
                 except Exception:
                     log.warning("origin lookup failed for %s", key, exc_info=True)
                     captured_project = None
@@ -570,10 +615,21 @@ class Executor:
         # without a claim may execute, but must never emit a guessed origin.
         if self._claim is None and not claimed:
             captured_project = None
-        if not invoked_published and not await self._publish_invoked(
+        if not invoked_published and not pending_published and not await self._publish_invoked(
             envelope, invocation_id, trigger, envelope.data.tick_id, captured_project, msg
         ):
             return
+
+        if self._fence_spawn is not None and not invoked_published:
+            try:
+                fenced = await self._fence_spawn(key)
+            except Exception:
+                log.exception("spawn fence failed for %s", key)
+                await msg.nak(delay=1)  # type: ignore[attr-defined]
+                return
+            if not fenced:
+                await msg.nak(delay=5)  # type: ignore[attr-defined]
+                return
 
         # A str is the bare-entrypoint exec default; a dict is a runner (7.3).
         target = {"entrypoint": entrypoint} if isinstance(entrypoint, str) else {"runner": entrypoint}

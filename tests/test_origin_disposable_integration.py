@@ -15,7 +15,12 @@ from candybar.attribution import exact_project
 from candybar.events import build_candybar_invoke
 from candybar.executor.worker import Executor
 from candybar.registry.models import Candybar
-from candybar.registry.store import candybar_tags, create_registry_engine, session_scope
+from candybar.registry.store import (
+    candybar_tags,
+    create_registry_engine,
+    fence_invocation_spawn,
+    session_scope,
+)
 from test_executor_claim_integration import Harness, Msg, _register
 from test_executor_integration import _ensure_schema
 
@@ -23,6 +28,39 @@ pytestmark = pytest.mark.skipif(
     os.environ.get("CANDYBAR_TEST_PG") != "1" or os.environ.get("CANDYBAR_TEST_NATS") != "1",
     reason="requires disposable PG and NATS",
 )
+
+
+def test_postgres_spawn_fence_has_exactly_one_winner():
+    _ensure_schema()
+
+    async def scenario():
+        from datetime import UTC, datetime
+
+        from candybar.registry.store import InvocationClaim
+
+        engine = create_registry_engine()
+        harness = Harness(engine)
+        cid = await _register(engine, "/bin/true", ["project:genesis"])
+        cmd = build_candybar_invoke(candybar_id=cid, name="fence-race", trigger="manual")
+        assert await harness.claim(InvocationClaim(
+            invocation_id=cmd.data.invocation_id, candybar_id=cid, trigger="manual",
+            tick_id=None, idempotency_key=cmd.idempotency_key, started_at=datetime.now(UTC),
+            project_captured=True, origin_project="genesis",
+        ))
+
+        async def fence():
+            async with session_scope(engine) as session:
+                return await fence_invocation_spawn(session, cmd.idempotency_key)
+
+        try:
+            results = await asyncio.gather(fence(), fence())
+            assert sorted(results) == [False, True]
+            row = await harness.by_key(cmd.idempotency_key)
+            assert row.launch_state == "started" and row.origin_project == "genesis"
+        finally:
+            await engine.dispose()
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=40))
 
 
 @pytest.mark.parametrize("project", [None, "genesis"])
@@ -52,6 +90,10 @@ def test_durable_snapshot_and_wire_replay(project, fail_phase):
             }
             return exact_project(tags or [], {"schema_version": 1, "projects": projects})
 
+        async def fence(key):
+            async with session_scope(engine) as session:
+                return await fence_invocation_spawn(session, key)
+
         async def publish(event):
             nonlocal failed
             matching = event.type.endswith(".invoked") == (fail_phase == "invoked")
@@ -63,7 +105,7 @@ def test_durable_snapshot_and_wire_replay(project, fail_phase):
 
         worker = Executor(by_key=harness.by_key, entrypoint=harness.entrypoint,
                           record=harness.record, claim=harness.claim, publish=publish,
-                          run=harness.counting_run, origin=origin)
+                          run=harness.counting_run, origin=origin, fence_spawn=fence)
         cmd = build_candybar_invoke(candybar_id=cid, name="itest-origin", trigger="manual")
         try:
             first = Msg(cmd.model_dump_json().encode())
@@ -72,15 +114,16 @@ def test_durable_snapshot_and_wire_replay(project, fail_phase):
             async with session_scope(engine) as session:
                 row = await session.get(Candybar, cid)
                 row.tags = ["project:changed"]
-                await session.delete(row)
+                if fail_phase == "terminal":
+                    await session.delete(row)
             current[0] = "changed"
             second = Msg(cmd.model_dump_json().encode(), 2)
             await worker.handle_message(second)
             assert second.acked == 1
             row = await harness.by_key(cmd.idempotency_key)
             assert row.project_captured is True and row.origin_project == project
-            assert row.result == ("fail" if fail_phase == "invoked" else "success")
-            assert harness.spawns == (0 if fail_phase == "invoked" else 1)
+            assert row.result == "success"
+            assert harness.spawns == 1
             assert observed == [project]
             info = await js.stream_info(stream)
             assert info.state.messages == 2

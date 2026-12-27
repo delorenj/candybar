@@ -19,6 +19,7 @@ def upgrade() -> None:
     op.drop_constraint("invocations_candybar_id_fkey", "invocations", type_="foreignkey")
     op.add_column("invocations", sa.Column("project_captured", sa.Boolean(), nullable=True))
     op.add_column("invocations", sa.Column("origin_project", sa.Text(), nullable=True))
+    op.add_column("invocations", sa.Column("launch_state", sa.Text(), nullable=True))
 
 
 def downgrade() -> None:
@@ -27,5 +28,6 @@ def downgrade() -> None:
         "invocations_candybar_id_fkey", "invocations", "candybars",
         ["candybar_id"], ["id"], ondelete="CASCADE",
     )
+    op.drop_column("invocations", "launch_state")
     op.drop_column("invocations", "origin_project")
     op.drop_column("invocations", "project_captured")

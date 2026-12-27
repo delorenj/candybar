@@ -34,6 +34,7 @@ from ..registry.store import (
     candybar_tags,
     claim_invocation,
     create_registry_engine,
+    fence_invocation_spawn,
     get_fire_context,
     get_run_target,
     invocation_by_key,
@@ -140,6 +141,10 @@ async def _run_executor(stop: asyncio.Event) -> None:
             except DuplicateInvocationError:
                 return False
 
+        async def fence_spawn(key: str) -> bool:
+            async with session_scope(engine) as session:
+                return await fence_invocation_spawn(session, key)
+
         async def origin(candybar_id) -> str | None:
             async with session_scope(engine) as session:
                 tags = await candybar_tags(session, candybar_id)
@@ -181,6 +186,7 @@ async def _run_executor(stop: asyncio.Event) -> None:
             publish=sink.publish,
             registry=registry,
             claim=claim,
+            fence_spawn=fence_spawn,
             origin=origin,
             retry_abandoned=retry_abandoned,
             enabled=enabled,

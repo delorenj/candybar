@@ -93,6 +93,7 @@ class Invocation(Base):
     # records a deliberately unknown origin.
     project_captured: Mapped[bool | None] = mapped_column(nullable=True)
     origin_project: Mapped[str | None] = mapped_column(Text, nullable=True)
+    launch_state: Mapped[str | None] = mapped_column(Text, nullable=True)
     result: Mapped[str | None] = mapped_column(Text)  # null until terminal
     exit_code: Mapped[int | None] = mapped_column()
     runtime_ms: Mapped[int | None] = mapped_column()

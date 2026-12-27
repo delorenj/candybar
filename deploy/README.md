@@ -152,6 +152,14 @@ WorkQueue stream is unchanged, and there is no host/container routing field.
   rechecking every 5s) and opens by itself when the container has migrated.
   It fails closed: if it cannot read its own migration scripts it refuses to
   start. `CANDYBAR_SCHEMA_GUARD=off` skips it (tests, one-off dev runs).
+- **CAND-64 rollout fence (required):** before migrating to 0011, stop intake and
+  gracefully drain every old executor instance, including fetched/in-flight
+  tasks and children; verify all old executor processes have exited. The schema
+  guard checks only before fetching and is not a lock against already-fetched
+  work. Keep old instances stopped throughout migration and thereafter; do not
+  roll back to an old executor while captured rows exist. Confirm canonical
+  Bloodbank schemas first, then migrate and start only matching new executors.
+  This is a release prerequisite, not an authorization to deploy.
 - **Logs:** `journalctl --user -u candybar-executor -f`.
 - **Jobs' environment:** the unit's `PATH` leads with the repo `.venv/bin`
   (python + `candybar_sdk`) and the mise shims (node, ...). Secrets reach jobs

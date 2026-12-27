@@ -671,6 +671,7 @@ async def claim_invocation(session: AsyncSession, claim: InvocationClaim) -> Non
             idempotency_key=claim.idempotency_key,
             project_captured=claim.project_captured,
             origin_project=claim.origin_project,
+            launch_state="pending" if claim.project_captured else None,
             result=None,
             token_spend=0,
             memory_peak_bytes=0,
@@ -687,6 +688,17 @@ async def claim_invocation(session: AsyncSession, claim: InvocationClaim) -> Non
         if "invocations_idempotency_key_key" in str(exc):
             raise DuplicateInvocationError(claim.idempotency_key) from exc
         raise
+
+
+async def fence_invocation_spawn(session: AsyncSession, key: str) -> bool:
+    """Atomically fence pending publication before a single process may spawn."""
+    result = await session.execute(
+        update(Invocation)
+        .where(Invocation.idempotency_key == key, Invocation.result.is_(None),
+               Invocation.launch_state == "pending")
+        .values(launch_state="started")
+    )
+    return result.rowcount == 1
 
 
 async def candybar_tags(session: AsyncSession, candybar_id: UUID) -> list[str] | None:
