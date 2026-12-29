@@ -4015,7 +4015,7 @@ jobs:
       - /home/delorenj/.local/state/zcrank/watchdog.json
       - --local-only
       - --
-      - /home/delorenj/.agents/tools/jev-clairic/hermes/crank-watchdog.sh
+      - /home/delorenj/code/33GOD/crank/hermes/crank-watchdog.sh
       workdir: /home/delorenj/code/33GOD/candybar
       env: {}
       timeout_s: 180
@@ -4032,6 +4032,7 @@ jobs:
   - Direct exec transaction originally staged detector state until confirmed Telegram delivery; failed notifier preserved prior state.
   - '352f845de87ff811d510685dc834ae1a247694d9 superseded operator transport with local-only evidence; historical route was 33god-pm telegram:7564050286. Do not restore sends from the old snapshot.'
   - '6ae66b9a98487e14cdddfad29932c0f4098948fe switched to the owning jev-clairic detector checkout; detector behavior and review are outside CAND-50.'
+  - '2026-12-29: the detector moved with crank into delorenj/crank; same wrapper, new path.'
   native_failing: false
   source_of_truth:
     repo: delorenj/candybar

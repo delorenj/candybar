@@ -1,5 +1,6 @@
 # CAND-50: no-agent detector, direct exec. Candybar owns the only clock.
 # Installed detector is separately reviewed; this adapter does not change detection.
+# The detector is owned by delorenj/crank (moved out of jev-clairic 2026-12-29).
 # PJAN-216 (2026-11-18): runs the jev-clairic checkout directly (the Hermes profile copy loaded a
 # stale zcrank.py) and watches every crank v2 session crank as well as legacy tabs.
 [candybar]
@@ -12,6 +13,6 @@ noise = true
 
 [candybar.runner]
 kind = "exec"
-argv = ["/home/delorenj/code/33GOD/candybar/.venv/bin/python", "-m", "candybar.transition_exec", "--state-file", "/home/delorenj/.local/state/zcrank/watchdog.json", "--local-only", "--", "/home/delorenj/.agents/tools/jev-clairic/hermes/crank-watchdog.sh"]
+argv = ["/home/delorenj/code/33GOD/candybar/.venv/bin/python", "-m", "candybar.transition_exec", "--state-file", "/home/delorenj/.local/state/zcrank/watchdog.json", "--local-only", "--", "/home/delorenj/code/33GOD/crank/hermes/crank-watchdog.sh"]
 workdir = "/home/delorenj/code/33GOD/candybar"
 timeout_s = 180

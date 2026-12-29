@@ -486,7 +486,7 @@ def test_current_crank_watchdog_manifest_and_ledger_reconciliation():
     assert "--local-only" in argv
     assert "--profile" not in argv
     assert "--target" not in argv
-    assert "/home/delorenj/.agents/tools/jev-clairic/hermes/crank-watchdog.sh" in argv
+    assert "/home/delorenj/code/33GOD/crank/hermes/crank-watchdog.sh" in argv
     entry = load_ledger(policy.CANONICAL_LEDGER).entry("hermes:33god-pm:061c4dbedc1c")
     assert entry.candybar["runner"]["argv"] == argv
     assert "--profile" not in entry.candybar["runner"]["argv"]
