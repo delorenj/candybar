@@ -3996,7 +3996,7 @@ jobs:
   wave: CAND-50
   candybar:
     name: crank-watchdog
-    description: 'LLM-free crank watchdog: v2 session cranks (stalled, pane burn), host saturation, legacy tab attendance; local evidence, no operator transport'
+    description: 'LLM-free crank watchdog: session cranks (stalled, pane burn) and host saturation; local evidence, no operator transport'
     tags:
     - ops
     - crank

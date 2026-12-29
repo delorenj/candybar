@@ -2,10 +2,10 @@
 # Installed detector is separately reviewed; this adapter does not change detection.
 # The detector is owned by delorenj/crank (moved out of jev-clairic 2026-12-29).
 # PJAN-216 (2026-11-18): runs the jev-clairic checkout directly (the Hermes profile copy loaded a
-# stale zcrank.py) and watches every crank v2 session crank as well as legacy tabs.
+# stale zcrank.py) and watches every session crank. CRANK-4 (2026-12-29) dropped the per-tab checks.
 [candybar]
 name = "crank-watchdog"
-description = "LLM-free crank watchdog: v2 session cranks (stalled, pane burn), host saturation, legacy tab attendance; local evidence, no operator transport"
+description = "LLM-free crank watchdog: session cranks (stalled, pane burn) and host saturation; local evidence, no operator transport"
 tags = ["ops", "crank", "no-agent", "migrated"]
 schedule = "*/15 * * * *"
 timezone = "UTC"
