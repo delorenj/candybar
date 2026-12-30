@@ -136,7 +136,9 @@ def _clean(message: str | None) -> str | None:
     return scrub_text(message)[:MESSAGE_MAX] if message else message
 
 
-def call(url: str, data: dict[str, Any], timeout_s: float) -> tuple[bool, str | None, dict[str, Any]]:
+def call(
+    url: str, data: dict[str, Any], timeout_s: float, *, received: list[bool] | None = None
+) -> tuple[bool, str | None, dict[str, Any]]:
     """POST the context and judge the answer: (success, message, metrics)."""
     late = f"n8n did not answer within {timeout_s:g}s"
     try:
@@ -152,6 +154,8 @@ def call(url: str, data: dict[str, Any], timeout_s: float) -> tuple[bool, str | 
         )
         with _OPENER.open(request, timeout=timeout_s) as response:
             body = response.read().decode("utf-8", errors="replace")
+        if received is not None:
+            received.append(True)
     except urllib.error.HTTPError as exc:
         try:
             text = exc.read().decode("utf-8", errors="replace")
@@ -160,6 +164,8 @@ def call(url: str, data: dict[str, Any], timeout_s: float) -> tuple[bool, str | 
         if 300 <= exc.code < 400:
             where = exc.headers.get("Location") if exc.headers else None
             return False, _clean(f"n8n answered {exc.code} redirect to {where or '?'} (not followed)"), {}
+        if received is not None:
+            received.append(False)
         return False, _clean(f"n8n answered {exc.code}: {_snippet(text) or exc.reason}"), {}
     except (_Deadline, TimeoutError):
         return False, late, {}
@@ -209,9 +215,12 @@ def main(argv: list[str] | None = None) -> int:
     # exchange, so a trickling peer cannot outlive `--timeout`.
     previous = signal.signal(signal.SIGALRM, _expire)
     signal.setitimer(signal.ITIMER_REAL, args.timeout)
+    received: list[bool] = []
     try:
         data = json.loads(args.data)
-        ok, message, metrics = call(args.url, data if isinstance(data, dict) else {}, args.timeout)
+        ok, message, metrics = call(
+            args.url, data if isinstance(data, dict) else {}, args.timeout, received=received
+        )
     except _Deadline:
         ok, message, metrics = False, f"n8n did not answer within {args.timeout:g}s", {}
     except Exception as exc:  # noqa: BLE001 - any surprise still leaves a verdict, never a bare traceback
@@ -220,6 +229,9 @@ def main(argv: list[str] | None = None) -> int:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous)
     _write_result(ok, message, metrics)
+    # This line comes from the executor's own webhook client, not the response
+    # body. It distinguishes an HTTP response from timeout/disconnect.
+    print("candybar-n8n-response: " + ("received" if received == [True] else "unknown"), flush=True)
     if message:
         stream = sys.stdout if ok else sys.stderr
         try:

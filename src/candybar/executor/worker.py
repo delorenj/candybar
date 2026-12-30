@@ -84,7 +84,6 @@ from ..registry.models import Invocation
 from ..registry.store import InvocationClaim, TerminalInvocation
 from ..text import scrub_optional, scrub_text
 from ..timezones import TimezoneError, resolve_timezone
-from . import evidence
 from .admission import host_admission
 from .metrics import EXECUTOR_METRICS, ExecutorMetrics
 from .runner import ProcessRegistry, RunOutcome
@@ -307,6 +306,7 @@ class Executor:
         self._run = run
         self.registry = registry or ProcessRegistry()
         self.metrics = metrics if metrics is not None else EXECUTOR_METRICS
+        self._completed: dict[str, TerminalInvocation] = {}
         self._inflight: set[str] = set()
         # Candybar ids with a live run in THIS process (AD-20 overlap): the
         # check-then-add in `_execute` is await-free, so one event-loop pass
@@ -386,6 +386,8 @@ class Executor:
         elif existing.result is None:
             await self._handle_lost_run(existing, envelope, key, msg)
         else:
+            # A committed row is authoritative even after a lost commit reply.
+            self._completed.pop(key, None)
             await self._republish_terminal(existing, envelope, msg)
 
     async def _handle_lost_run(
@@ -403,12 +405,7 @@ class Executor:
                 claimed_row=row, pending_published=True,
             )
             return
-        try:
-            recovered = evidence.load(row.id)
-        except Exception:
-            log.exception("invalid terminal evidence for %s", key)
-            await msg.nak(delay=30)  # type: ignore[attr-defined]
-            return
+        recovered = self._completed.get(key)
         if recovered is not None:
             if (recovered.idempotency_key != key or recovered.candybar_id != row.candybar_id
                     or recovered.origin_project != (row.origin_project if row.project_captured else None)):
@@ -672,13 +669,7 @@ class Executor:
             gpu_load=outcome.gpu_load,
             origin_project=captured_project,
         )
-        try:
-            # Keep the observed result across a failed or ambiguous DB commit.
-            evidence.save(rec)
-        except Exception:
-            log.exception("could not persist terminal evidence for %s", key)
-            await msg.nak(delay=1)  # type: ignore[attr-defined]
-            return
+        self._completed[key] = rec
         await self._finalize(
             rec,
             envelope,
@@ -754,12 +745,14 @@ class Executor:
                 log.exception("winner read failed for %s; requesting redelivery", key)
                 await msg.nak(delay=1)  # type: ignore[attr-defined]
                 return
-            if winner is not None:
+            if winner is not None and winner.result is not None:
+                self._completed.pop(key, None)
                 await self._republish_terminal(winner, envelope, msg)
             else:  # pragma: no cover - winner rolled back too; retry cleanly
                 await msg.nak(delay=1)  # type: ignore[attr-defined]
             return
 
+        self._completed.pop(key, None)
         # The committed row is the once-per-execution anchor: metrics are
         # observed here and never on the redelivery/republish path (AD-9).
         self._observe(rec)

@@ -116,11 +116,12 @@ async def run_target(
             root=root,
             **common,  # type: ignore[arg-type]
         )
-        # A timeout, broken client or error response does not prove that the
-        # remote workflow stopped; only the configured completed response does.
+        # Under the configured webhook contract, a received workflow verdict
+        # is terminal, including an explicit failure. Client interruption is
+        # different: no usable verdict means the remote state is unknown.
         return replace(outcome, target_uncertain=(
             outcome.target_uncertain or (outcome.spawn_error is None and
-            (outcome.exit_code != 0 or outcome.result is None or outcome.result.status != "success"))
+            outcome.stdout_tail.splitlines()[:1] != ["candybar-n8n-response: received"])
         ))
     assert isinstance(parsed, ExecRunner)
     return await run_invocation(

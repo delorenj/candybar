@@ -438,7 +438,7 @@ async def run_systemd(
     started_at = datetime.now(UTC)
     t0 = time.monotonic()
 
-    pre = await show(host, unit, ["LoadState", "ActiveState", "SubState", "Slice"])
+    pre = await show(host, unit, ["LoadState", "ActiveState", "SubState", "Slice", "InvocationID"])
     if not pre:
         return _early_failure(
             f"could not query systemd for {unit} (is the user manager reachable?)",
@@ -535,10 +535,19 @@ async def run_systemd(
             gpu_load=gpu_load,
             started_at=started_at,
         )
-        # A killed/disconnected systemctl client does not stop its unit.
-        # A mere inactive read is insufficient without a successful --wait.
+        # A completed failed activation is identifiable even when --wait exits
+        # nonzero. A stale unit result, active unit, or killed client is not.
+        activation = props.get("InvocationID", "")
+        correlated_failure = (
+            rc > 0
+            and bool(activation)
+            and activation != pre.get("InvocationID", "")
+            and props.get("Result") not in (None, "", "success")
+            and (_uint(props.get("ExecMainExitTimestampMonotonic")) or 0) > 0
+        )
         return dataclass_replace(outcome, target_uncertain=(
-            rc != 0 or not props or props.get("ActiveState") not in {"inactive", "failed"}
+            (rc != 0 and not correlated_failure)
+            or not props or props.get("ActiveState") not in {"inactive", "failed"}
         ))
     finally:
         with contextlib.suppress(OSError):

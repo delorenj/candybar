@@ -117,6 +117,8 @@ class RunOutcome:
     detail: str | None = None
     # The client exited without proving the external target stopped.
     target_uncertain: bool = False
+    # Captured by the executor, never read from an untrusted result file.
+    stdout_tail: str = ""
 
 
 @dataclass
@@ -505,6 +507,7 @@ async def run_invocation(
             cpu_seconds=metering.cpu_seconds(cpu_used),
             gpu_load=gpu_load,
             detail=f"timed out after {timeout_s:g}s and was killed" if timed_out else None,
+            stdout_tail=stdout.decode("utf-8", errors="replace")[-2048:],
         )
     finally:
         _leave_scope(scope)

@@ -32,6 +32,13 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
+def _private_admission_root(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Exercise the real consumer locks in a per-test directory, never in the
+    # executor's host state. Multiple workers in the test share this root.
+    monkeypatch.setenv("CANDYBAR_ADMISSION_ROOT", str(tmp_path / "admission"))
+
+
+@pytest.fixture(autouse=True)
 def _cost_store_without_a_database(monkeypatch: pytest.MonkeyPatch) -> None:
     from sqlalchemy.ext.asyncio import AsyncSession
 

@@ -29,8 +29,12 @@ def test_real_hermes_client_protocol(tmp_path, monkeypatch, status, uncertain):
     assert out.target_uncertain is uncertain
 
 
-@pytest.mark.parametrize("status,uncertain", [(200, False), (500, True)])
-def test_real_n8n_http_client(tmp_path, monkeypatch, status, uncertain):
+@pytest.mark.parametrize("status,body,uncertain,verdict", [
+    (200, b'{"message":"fixture"}', False, "success"),
+    (200, b'{"candybar":{"status":"fail","message":"fixture"}}', False, "fail"),
+    (500, b'{"message":"fixture"}', True, "fail"),
+])
+def test_real_n8n_http_client(tmp_path, monkeypatch, status, body, uncertain, verdict):
     requests = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -38,7 +42,7 @@ def test_real_n8n_http_client(tmp_path, monkeypatch, status, uncertain):
             requests.append(self.rfile.read(int(self.headers["Content-Length"])))
             self.send_response(status)
             self.end_headers()
-            self.wfile.write(b'{"message":"fixture"}')
+            self.wfile.write(body)
 
         def log_message(self, *_args):
             pass
@@ -53,16 +57,49 @@ def test_real_n8n_http_client(tmp_path, monkeypatch, status, uncertain):
         }))
         assert len(requests) == 1
         assert out.target_uncertain is uncertain
+        assert out.result is not None and out.result.status == verdict
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=3)
 
 
-@pytest.mark.parametrize("rc,active,uncertain", [(0, "inactive", False), (1, "active", True), (1, "inactive", True)])
-def test_systemd_private_client_boundary(tmp_path, monkeypatch, rc, active, uncertain):
+def test_n8n_client_disconnect_remains_uncertain(tmp_path, monkeypatch):
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.connection.shutdown(2)
+            self.connection.close()
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setenv("CANDYBAR_WORK_ROOT", str(tmp_path / "work"))
+    try:
+        out = asyncio.run(run_target(**IDS, root="", runner={
+            "kind": "n8n", "url": f"http://127.0.0.1:{server.server_port}/fixture", "timeout_s": 3,
+        }))
+        assert out.result is not None and out.result.status == "fail"
+        assert out.target_uncertain
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
+@pytest.mark.parametrize("rc,active,old_id,result,uncertain", [
+    (0, "inactive", "", "success", False),
+    (1, "active", "", "exit-code", True),
+    (1, "failed", "", "exit-code", False),
+    (1, "failed", RAN_OK["InvocationID"], "exit-code", True),
+    (1, "inactive", "", "success", True),
+])
+def test_systemd_private_client_boundary(tmp_path, monkeypatch, rc, active, old_id, result, uncertain):
     stub = Stub(tmp_path, monkeypatch)
-    stub.set(show=[LOADED, {**RAN_OK, "ActiveState": active}], start_rc=rc)
+    stub.set(show=[{**LOADED, "InvocationID": old_id}, {**RAN_OK, "ActiveState": active, "Result": result}], start_rc=rc)
     out = asyncio.run(run_target(**IDS, runner={"kind": "systemd", "unit": "cache-prune.service"}, host=stub.host))
     assert len(stub.calls("start")) == 1
     assert out.target_uncertain is uncertain
