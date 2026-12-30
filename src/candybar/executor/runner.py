@@ -453,6 +453,21 @@ async def run_invocation(
                         finished_at=datetime.now(UTC), target_uncertain=True,
                     )
                 stdout, stderr = communicate.result()
+            except asyncio.CancelledError:
+                # A cancelled delivery must not orphan its direct child. The
+                # escaped-descendant case remains uncertain and is never retried
+                # merely because this bounded group cleanup succeeded.
+                ProcessRegistry.terminate(proc)
+                try:
+                    await asyncio.wait_for(asyncio.shield(communicate), timeout=5)
+                except TimeoutError:
+                    ProcessRegistry.terminate(proc, signal.SIGKILL)
+                    try:
+                        await asyncio.wait_for(asyncio.shield(communicate), timeout=5)
+                    except TimeoutError:
+                        communicate.cancel()
+                        await asyncio.gather(communicate, return_exceptions=True)
+                raise
             finally:
                 # Always end the GPU session (even on cancellation), so the
                 # shared pmon stops once nothing is in flight.

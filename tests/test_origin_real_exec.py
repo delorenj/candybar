@@ -77,13 +77,20 @@ def test_interrupted_handler_does_not_rerun_live_exec(tmp_path, monkeypatch, ret
                     assert len(pids) == 1
                     assert (await conn.execute(text("SELECT pg_terminate_backend(:pid)"),
                                                {"pid": pids[0]})).scalar_one()
-            os.kill(pid, 0)
+            # Only a private execution fixture supplies a durable admission
+            # root. Concurrent backend-loss cases must retain their live child.
+            if interruption == "cancel":
+                with pytest.raises(ProcessLookupError):
+                    os.kill(pid, 0)
+            else:
+                os.kill(pid, 0)
             msg = Msg(cmd.model_dump_json().encode(), 2)
             await asyncio.wait_for(worker().handle_message(msg), 3)
             row = await harness.by_key(cmd.idempotency_key)
             assert row.result is None and msg.naks and not msg.acked
             assert int(marker.read_text()) == pid
-            os.kill(pid, 0)
+            if interruption == "database":
+                os.kill(pid, 0)
         finally:
             if pid is not None:
                 try:

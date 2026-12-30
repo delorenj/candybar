@@ -84,6 +84,7 @@ from ..registry.models import Invocation
 from ..registry.store import InvocationClaim, TerminalInvocation
 from ..text import scrub_optional, scrub_text
 from ..timezones import TimezoneError, resolve_timezone
+from . import evidence
 from .admission import host_admission
 from .metrics import EXECUTOR_METRICS, ExecutorMetrics
 from .runner import ProcessRegistry, RunOutcome
@@ -402,6 +403,20 @@ class Executor:
                 claimed_row=row, pending_published=True,
             )
             return
+        try:
+            recovered = evidence.load(row.id)
+        except Exception:
+            log.exception("invalid terminal evidence for %s", key)
+            await msg.nak(delay=30)  # type: ignore[attr-defined]
+            return
+        if recovered is not None:
+            if (recovered.idempotency_key != key or recovered.candybar_id != row.candybar_id
+                    or recovered.origin_project != (row.origin_project if row.project_captured else None)):
+                log.error("terminal evidence identity mismatch for %s", key)
+                await msg.nak(delay=30)  # type: ignore[attr-defined]
+                return
+            await self._finalize(recovered, envelope, key, msg)
+            return
         # A started claim is an uncertainty fence, not evidence that its owner
         # or target stopped. A database session, executor task or host process
         # can disappear while children or remote workflows continue. Until an
@@ -657,6 +672,13 @@ class Executor:
             gpu_load=outcome.gpu_load,
             origin_project=captured_project,
         )
+        try:
+            # Keep the observed result across a failed or ambiguous DB commit.
+            evidence.save(rec)
+        except Exception:
+            log.exception("could not persist terminal evidence for %s", key)
+            await msg.nak(delay=1)  # type: ignore[attr-defined]
+            return
         await self._finalize(
             rec,
             envelope,
