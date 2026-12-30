@@ -55,7 +55,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, PrivateAttr, ValidationError
 
 from ..events.builders import STDERR_TAIL_MAX
 from ..events.envelope import SelfReportedMetrics
@@ -87,6 +87,8 @@ class ResultFile(BaseModel):
     status: Literal["success", "fail"]
     message: str | None = None
     metrics: SelfReportedMetrics = SelfReportedMetrics()
+    # Private: untrusted result-file JSON cannot assert target completion.
+    _target_completed: bool = PrivateAttr(default=False)
 
 
 @dataclass(frozen=True)
@@ -113,6 +115,8 @@ class RunOutcome:
     # Why a nonzero exit failed, when the runner knows better than the code
     # (a timeout, a systemd unit's Result); used as the failure message.
     detail: str | None = None
+    # The client exited without proving the external target stopped.
+    target_uncertain: bool = False
 
 
 @dataclass
@@ -436,15 +440,19 @@ async def run_invocation(
                         break
                     if on_wait is not None:
                         await on_wait()
-                if communicate.done():
-                    stdout, stderr = communicate.result()
-                else:
-                    # Killed, but a grandchild in another session still holds
-                    # the pipes: take what we have rather than wait on it.
+                if not communicate.done():
                     communicate.cancel()
                     await asyncio.gather(communicate, return_exceptions=True)
-                    stdout, stderr = b"", b""
-                    await proc.wait()
+                    # The child or a descendant may still be running. Do not
+                    # convert an incomplete reap into a terminal result.
+                    return RunOutcome(
+                        exit_code=proc.returncode,
+                        runtime_ms=int((time.monotonic() - t0) * 1000),
+                        stderr_tail="", result=None, result_error=None, spawn_error=None,
+                        scoped=scope is not None, started_at=started_at,
+                        finished_at=datetime.now(UTC), target_uncertain=True,
+                    )
+                stdout, stderr = communicate.result()
             finally:
                 # Always end the GPU session (even on cancellation), so the
                 # shared pmon stops once nothing is in flight.

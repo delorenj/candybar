@@ -83,11 +83,13 @@ def parse_result_line(stdout: str) -> ResultFile | None:
         message = None
         if not ok:
             message = scrub_text(str(error) if error else f"hermes attempt {doc.get('status') or 'failed'}")
-        return ResultFile(
+        result = ResultFile(
             status="success" if ok else "fail",
             message=message,
             metrics=SelfReportedMetrics(token_spend=_tokens(doc)),
         )
+        result._target_completed = status in {"completed", "failed"}
+        return result
     return None
 
 

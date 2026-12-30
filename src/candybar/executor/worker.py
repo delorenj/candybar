@@ -8,11 +8,10 @@ then the command is acked. A redelivered command whose key is recorded never
 re-executes: it republishes the deterministic terminal event rebuilt from the
 row and acks.
 
-A redelivered command whose key is claimed but unfinished means the executor
-lost the run: it was SIGKILLed or OOM-killed mid-run, or the terminal write
-failed. Such a run is finalized `fail` as abandoned and is NOT executed again,
-unless the candybar carries the `retry-on-abandon` tag. Then it re-runs, at
-most until the command's delivery count passes ABANDON_RETRY_MAX_DELIVERIES.
+A redelivered command whose key is claimed but unfinished may still have a
+live child or remote target. Pending pre-spawn claims can be resumed; a
+possibly started or legacy claim remains unresolved until cessation can be
+proved. A registry connection or executor task ending is not such proof.
 
 A scheduled or misfire command for a candybar that has since been DISABLED
 (Story 7.5, AD-21: a migration rollback, perhaps while this executor was
@@ -42,8 +41,8 @@ Command staleness (AD-9 in bloodbank, DW-57): an invoke command whose
 envelope `time` is older than COMMAND_MAX_AGE (24 h, the window the
 BLOODBANK_COMMANDS stream used to enforce by itself) is never run, whatever
 its trigger: it is recorded `skipped(reason=expired)` and acked, so a stream
-that keeps commands for a week can never start a week-old job. A lost run
-of an expired command is recorded abandoned, never re-run.
+that keeps commands for a week can never start a week-old job. An uncertain
+started claim is not retried, even when the command expires.
 
 Terminal/invoked event ids are UUIDv5 of `<phase>:<invocation_id>`, so
 JetStream `Nats-Msg-Id` dedupe makes every republication safe. Every
@@ -85,6 +84,7 @@ from ..registry.models import Invocation
 from ..registry.store import InvocationClaim, TerminalInvocation
 from ..text import scrub_optional, scrub_text
 from ..timezones import TimezoneError, resolve_timezone
+from .admission import host_admission
 from .metrics import EXECUTOR_METRICS, ExecutorMetrics
 from .runner import ProcessRegistry, RunOutcome
 from .targets import run_on_failure, run_target
@@ -349,18 +349,22 @@ class Executor:
         # one key both pass the dedupe read and both execute (Story 2.1).
         self._inflight.add(key)
         try:
-            if self._admission is None:
-                await self._handle_claimed(envelope, key, msg)
-            else:
-                try:
-                    async with self._admission(key) as owned:
-                        if not owned:
-                            await msg.nak(delay=5)  # type: ignore[attr-defined]
-                            return
+            try:
+                async with host_admission(key) as local_owned:
+                    if not local_owned:
+                        await msg.nak(delay=5)  # type: ignore[attr-defined]
+                        return
+                    if self._admission is None:
                         await self._handle_claimed(envelope, key, msg)
-                except Exception:
-                    log.exception("invocation admission failed for %s", key)
-                    await msg.nak(delay=1)  # type: ignore[attr-defined]
+                    else:
+                        async with self._admission(key) as owned:
+                            if not owned:
+                                await msg.nak(delay=5)  # type: ignore[attr-defined]
+                                return
+                            await self._handle_claimed(envelope, key, msg)
+            except Exception:
+                log.exception("invocation admission failed for %s", key)
+                await msg.nak(delay=1)  # type: ignore[attr-defined]
         finally:
             self._inflight.discard(key)
 
@@ -386,13 +390,7 @@ class Executor:
     async def _handle_lost_run(
         self, row: Invocation, envelope: CandybarInvokeCommand, key: str, msg: object
     ) -> None:
-        """A claimed-but-unfinished key on (re)delivery: the run was lost.
-
-        In-process duplicates never get here (`_inflight`), so the claim's
-        owner is gone: SIGKILL/OOM of the executor, or a terminal write that
-        failed. Finalize it `fail` as abandoned, never re-executing, unless the
-        candybar opted in with the `retry-on-abandon` tag.
-        """
+        """Recover a pre-spawn claim; leave potentially started work unresolved."""
         if row.launch_state == "pending":
             if not await self._publish_invoked(
                 envelope, row.id, row.trigger, row.tick_id, row.origin_project, msg
@@ -404,46 +402,13 @@ class Executor:
                 claimed_row=row, pending_published=True,
             )
             return
-        if row.project_captured and not await self._publish_invoked(
-            envelope, row.id, row.trigger, row.tick_id, row.origin_project, msg
-        ):
-            return
-        try:
-            retry = await self._retry_allowed(row.candybar_id, msg)
-        except Exception:
-            log.exception("retry opt-in read failed for %s; requesting redelivery", key)
-            await msg.nak(delay=1)  # type: ignore[attr-defined]
-            return
-        if retry and self._expired(envelope):
-            log.warning("lost invocation %s is past the staleness bound; not re-running it", row.id)
-            retry = False
-        if retry:
-            log.warning("re-running lost invocation %s (%s opted in)", row.id, RETRY_ON_ABANDON_TAG)
-            await self._execute(
-                envelope, key, msg, invocation_id=row.id, claimed=True,
-                captured_project=row.origin_project if row.project_captured else None,
-                invoked_published=True, claimed_trigger=row.trigger, claimed_row=row,
-            )
-            return
-        log.warning("invocation %s was lost mid-run; recording it abandoned", row.id)
-        rec = TerminalInvocation(
-            invocation_id=row.id,
-            candybar_id=row.candybar_id,
-            trigger=row.trigger,
-            tick_id=row.tick_id,
-            idempotency_key=key,
-            result="fail",
-            exit_code=None,
-            runtime_ms=None,
-            error_message=ABANDONED_MESSAGE,
-            stderr_tail=None,
-            token_spend=0,
-            cost_usd=None,
-            started_at=row.started_at,
-            finished_at=datetime.now(UTC),
-            origin_project=row.origin_project if row.project_captured else None,
-        )
-        await self._finalize(rec, envelope, key, msg)
+        # A started claim is an uncertainty fence, not evidence that its owner
+        # or target stopped. A database session, executor task or host process
+        # can disappear while children or remote workflows continue. Until an
+        # invocation-specific cessation proof exists, neither abandonment nor
+        # retry is safe, including for legacy rows.
+        log.warning("invocation %s has uncertain execution ownership; retaining claim", row.id)
+        await msg.nak(delay=30)  # type: ignore[attr-defined]
 
     async def _retry_allowed(self, candybar_id: UUID, msg: object) -> bool:
         if self._retry_abandoned is None:
@@ -658,9 +623,14 @@ class Executor:
                 on_wait=msg.in_progress,  # type: ignore[attr-defined]
             )
         except Exception:
-            # With a claim, the redelivery records the run abandoned.
+            # A claimed target might still run after the handler fails.
             log.exception("execution crashed for %s; requesting redelivery", key)
             await msg.nak(delay=1)  # type: ignore[attr-defined]
+            return
+
+        if outcome.target_uncertain:
+            log.warning("target outcome for %s is uncertain; retaining invocation claim", key)
+            await msg.nak(delay=30)  # type: ignore[attr-defined]
             return
 
         resolved = resolve_outcome(outcome, stopped=self.registry.stopping)
@@ -727,7 +697,7 @@ class Executor:
         # The winner claimed milliseconds ago and is running it now: it owns
         # the outcome. Running a second copy is exactly what the claim prevents.
         log.info("%s claimed by a concurrent delivery; not executing twice", key)
-        await msg.ack()  # type: ignore[attr-defined]
+        await msg.nak(delay=5)  # type: ignore[attr-defined]
 
     async def _finalize(
         self,

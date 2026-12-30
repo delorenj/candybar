@@ -58,6 +58,7 @@ import time
 import weakref
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from dataclasses import replace as dataclass_replace
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
@@ -522,7 +523,7 @@ async def run_systemd(
 
         props = await show(host, unit, MAIN_PROPS)
         result_file, result_error = _read_result_file(result_path)
-        return await _outcome(
+        outcome = await _outcome(
             host=host,
             unit=unit,
             rc=rc,
@@ -534,6 +535,11 @@ async def run_systemd(
             gpu_load=gpu_load,
             started_at=started_at,
         )
+        # A killed/disconnected systemctl client does not stop its unit.
+        # A mere inactive read is insufficient without a successful --wait.
+        return dataclass_replace(outcome, target_uncertain=(
+            rc != 0 or not props or props.get("ActiveState") not in {"inactive", "failed"}
+        ))
     finally:
         with contextlib.suppress(OSError):
             env_path.unlink()

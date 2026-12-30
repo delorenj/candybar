@@ -22,6 +22,7 @@ import logging
 import os
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
@@ -97,20 +98,30 @@ async def run_target(
     if isinstance(parsed, SystemdRunner):
         return await run_systemd(runner=parsed, host=host, **common)  # type: ignore[arg-type]
     if isinstance(parsed, HermesRunner):
-        return await run_invocation(
+        outcome = await run_invocation(
             argv=hermes_argv(parsed),
             timeout_s=kill_after_seconds(parsed),
             stdout_result=parse_result_line,
             root=root,
             **common,  # type: ignore[arg-type]
         )
+        return replace(outcome, target_uncertain=(
+            outcome.target_uncertain or (outcome.spawn_error is None and
+            (outcome.result is None or not outcome.result._target_completed))
+        ))
     if isinstance(parsed, N8nRunner):
-        return await run_invocation(
+        outcome = await run_invocation(
             argv=n8n_runner.n8n_argv(parsed),
             timeout_s=n8n_runner.kill_after_seconds(parsed),
             root=root,
             **common,  # type: ignore[arg-type]
         )
+        # A timeout, broken client or error response does not prove that the
+        # remote workflow stopped; only the configured completed response does.
+        return replace(outcome, target_uncertain=(
+            outcome.target_uncertain or (outcome.spawn_error is None and
+            (outcome.exit_code != 0 or outcome.result is None or outcome.result.status != "success"))
+        ))
     assert isinstance(parsed, ExecRunner)
     return await run_invocation(
         argv=parsed.argv,
