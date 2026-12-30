@@ -453,6 +453,23 @@ class TestDraftSchemas:
                 if required != "causationid":
                     assert raw[required] is not None, (env.type, required)
 
+    @pytest.mark.parametrize("phase", ["invoked", "completed", "failed"])
+    def test_origin_schema_matches_bloodbank_bb114(self, phase):
+        # Bloodbank 31e747782efe32d81c45c056f39e8a0ce8c8c4a6 owns this field.
+        doc = json.loads((self.DRAFT_DIR / f"candybar.{phase}.json").read_text())
+        data = doc["properties"]["data"]
+        assert data["additionalProperties"] is False
+        assert "project" not in data["required"]
+        assert data["properties"]["project"] == {
+            "type": "string",
+            "minLength": 1,
+            "description": (
+                "Canonical PJangler project ID from exactly one explicit registered "
+                "project:<id> tag validated against PJangler. Omitted when unknown or "
+                "legacy; string shape alone does not prove registry membership."
+            ),
+        }
+
     def test_failed_draft_stderr_limit_matches_builder_constant(self):
         """The draft schema's stderr_tail cap and STDERR_TAIL_MAX must not drift."""
         doc = json.loads((self.DRAFT_DIR / "candybar.failed.json").read_text())
