@@ -74,7 +74,7 @@ def disposable_pg():
         yield {'disposable': True, 'url': url, 'container': container}
     finally:
         if container:
-            subprocess.run(['docker', 'rm', '-f', container], check=True, capture_output=True)
+            subprocess.run(['docker', 'rm', '-f', '-v', container], check=True, capture_output=True)
 
 
 @pytest.fixture(scope='module')
