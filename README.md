@@ -229,9 +229,12 @@ scripts/single_use.py cancel acme-reply
   once first and refuses a broken one. Three errors in a row send one ntfy notice, and it keeps trying.
 - **The alert** is spoken by Earshot at the active seat, or on the phone's alarm channel when that seat is muted. The
   Earshot bucket is public, so keep private text out of `--say`.
+- **Waking an agent**: `--wake SESSION_ID --wake-say "..."` also types those words, tagged `[crank]`, into the pane
+  where that session is live, so it continues the work. The session has to stay open. If it is closed, or its box holds
+  an unsent draft, the next fire tries again without repeating the alert.
 - **Retiring** archives the row (there is no hard delete) and removes its local file. A failed alert is retried on the
   next fire. After `--days` (default 14) it retires with an ntfy note.
-- The check command lives in `~/.local/state/candybar/single-use/`, not in a repo or the registry. An archived row keeps
+- The check command and wake text live in `~/.local/state/candybar/single-use/`, not in a repo or the registry. An archived row keeps
   its name, so put a date in the name.
 
 ## Automatic sync on save

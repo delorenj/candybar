@@ -14,7 +14,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts/single_use.py"
 
 @pytest.fixture
 def box(tmp_path):
-    for name in ("candybar", "earshot", "ntfy"):
+    for name in ("candybar", "earshot", "ntfy", "pj", "send"):
         tool = tmp_path / name
         tool.write_text(
             f'#!/bin/sh\necho "$*" >> {tmp_path}/{name}.log\n'
@@ -33,6 +33,7 @@ def box(tmp_path):
         env = os.environ | {
             "CANDYBAR_SINGLE_USE_DIR": str(tmp_path / "state"), "CANDYBAR_BIN": str(tmp_path / "candybar"),
             "EARSHOT_BIN": str(tmp_path / "earshot"), "NTFY_ALERT_BIN": str(tmp_path / "ntfy"), "CANDYBAR_ID": "row-1",
+            "PJ_BIN": str(tmp_path / "pj"), "ZCRANK_SEND_BIN": str(tmp_path / "send"),
         }
         return subprocess.run([sys.executable, str(SCRIPT), "run", "demo"], env=env, capture_output=True, text=True, check=False)
 
@@ -86,3 +87,41 @@ def test_broken_check_gives_one_notice(box):
 def test_expiry_retires_without_an_alert(box):
     assert box("exit 75", expires=0).returncode == 0
     assert not box.log("earshot") and len(box.log("ntfy")) == 1 and not box.armed()
+
+
+PANES = json.dumps([{"sessionId": "s-1", "paneId": 17, "tabName": "Demo", "session": "Workspace"}])
+WAKE = {"wake": "s-1", "wake_say": "Carry on."}
+
+
+def test_hit_wakes_the_session_then_retires(box):
+    (box.dir / "pj.sh").write_text(f"echo '{PANES}'\n")
+    assert box(**WAKE).returncode == 0
+    assert box.log("send") == ["-p terminal_17 --tab Demo --session Workspace -- Carry on."]
+    assert box.log("candybar") == ["archive row-1"] and not box.armed()
+
+
+def test_refused_wake_is_retried_without_a_second_alert(box):
+    (box.dir / "pj.sh").write_text(f"echo '{PANES}'\n")
+    (box.dir / "send.sh").write_text("exit 2\n")
+    assert box(**WAKE).returncode == 1
+    assert box.armed() and not box.log("candybar")
+    (box.dir / "send.sh").unlink()
+    assert box.again().returncode == 0
+    assert len(box.log("earshot")) == 1 and len(box.log("send")) == 2 and not box.armed()
+
+
+def test_closed_session_keeps_trying_and_gives_one_notice(box):
+    (box.dir / "pj.sh").write_text("echo '[]'\n")
+    box(**WAKE)
+    for _ in range(4):
+        assert box.again().returncode == 1
+    assert box.armed() and not box.log("send") and len(box.log("ntfy")) == 1 and len(box.log("earshot")) == 1
+
+
+def test_failed_archive_does_not_wake_twice(box):
+    (box.dir / "pj.sh").write_text(f"echo '{PANES}'\n")
+    (box.dir / "candybar.sh").write_text("exit 1\n")
+    assert box(**WAKE).returncode == 1
+    (box.dir / "candybar.sh").unlink()
+    assert box.again().returncode == 0
+    assert len(box.log("send")) == 1 and not box.armed()
