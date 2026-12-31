@@ -220,6 +220,35 @@ def test_unresolved_states_block_and_terminal_permits_next(pg_url, state):
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize('state', [None, 'started'], ids=['legacy', 'started'])
+def test_previous_executor_claim_stays_unknown_without_blocking_the_job(pg_url, state):
+    async def scenario():
+        engine = create_registry_engine(pg_url)
+        try:
+            job = await register(engine)
+            orphan = make_claim(job, captured=state is not None or None)
+            await claim(engine, orphan)
+            if state == 'started':
+                async with session_scope(engine) as session:
+                    await session.execute(update(Invocation).where(Invocation.id == orphan.invocation_id)
+                                          .values(launch_state='started'))
+            boot = datetime.now(UTC)
+            fresh = make_claim(job)
+            async with session_scope(engine) as session:
+                await claim_invocation(session, fresh, blocking_since=boot)
+            # The running executor's own unresolved claim still blocks.
+            with pytest.raises(DuplicateInvocationError):
+                async with session_scope(engine) as session:
+                    await claim_invocation(session, make_claim(job), blocking_since=boot)
+            counters, rows = await snapshot(engine, job)
+            assert counters == (2, 0)
+            assert set(rows) == {(orphan.idempotency_key, None, state),
+                                 (fresh.idempotency_key, None, None)}
+        finally:
+            await engine.dispose()
+    asyncio.run(scenario())
+
+
 def test_connection_loss_after_commit_keeps_claim_blocking(pg_url):
     async def scenario():
         engine = create_registry_engine(pg_url)

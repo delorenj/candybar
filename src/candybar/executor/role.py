@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import UTC, datetime
 from typing import Any
 
 from nats.errors import (
@@ -97,6 +98,8 @@ async def run_executor(stop: asyncio.Event) -> None:
 async def _run_executor(stop: asyncio.Event) -> None:
     # Fail closed on an unknowable own-head before touching the bus (AD-17).
     expected_head = own_head() if guard_enabled() else None
+    # Claims older than this belong to a previous executor (one runs at a time).
+    executor_started_at = datetime.now(UTC)
     nc = await connect_nats(nats_url(), name="candybar-executor", stop=stop, log=log)
     if nc is None:
         return
@@ -136,7 +139,7 @@ async def _run_executor(stop: asyncio.Event) -> None:
         async def claim(row: InvocationClaim) -> bool:
             try:
                 async with session_scope(engine) as session:
-                    await claim_invocation(session, row)
+                    await claim_invocation(session, row, blocking_since=executor_started_at)
                 return True
             except DuplicateInvocationError:
                 return False

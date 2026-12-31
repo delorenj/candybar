@@ -649,7 +649,9 @@ async def _bump_counters(
         raise KeyError(f"unknown candybar: {candybar_id}")
 
 
-async def claim_invocation(session: AsyncSession, claim: InvocationClaim) -> None:
+async def claim_invocation(
+    session: AsyncSession, claim: InvocationClaim, *, blocking_since: datetime | None = None
+) -> None:
     """Insert the running row (`result` NULL) and count the invocation (Story 1.6).
 
     Committed BEFORE the child spawns. If the executor is then SIGKILLed or
@@ -658,18 +660,25 @@ async def claim_invocation(session: AsyncSession, claim: InvocationClaim) -> Non
     `total_invoked` counts here, once per idempotency key; `total_successful`
     counts at the terminal write.
 
+    Another unresolved claim of the same candybar refuses this one. The live
+    executor passes its own start time as `blocking_since`: a claim older than
+    that belongs to an executor whose processes systemd already reaped, so it
+    must not stop the job forever. The old row keeps its unknown outcome.
+
     Raises DuplicateInvocationError when the key is already claimed or
-    recorded, and KeyError for an unknown candybar.
+    recorded, or an unresolved claim blocks it, and KeyError for an unknown
+    candybar.
     """
     now = datetime.now(UTC)
     await _bump_counters(session, claim.candybar_id, invoked=1, successful=0, now=now)
     # The counter update locks the registration row until commit. All fresh
     # claims serialize on that row, including after a connection is lost.
-    unresolved = await session.scalar(
-        select(Invocation.id).where(
-            Invocation.candybar_id == claim.candybar_id, Invocation.result.is_(None)
-        ).limit(1)
+    blocking = select(Invocation.id).where(
+        Invocation.candybar_id == claim.candybar_id, Invocation.result.is_(None)
     )
+    if blocking_since is not None:
+        blocking = blocking.where(Invocation.started_at >= blocking_since)
+    unresolved = await session.scalar(blocking.limit(1))
     if unresolved is not None:
         raise DuplicateInvocationError("candybar has an unresolved invocation")
     session.add(
