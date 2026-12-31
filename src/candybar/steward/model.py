@@ -142,6 +142,7 @@ class EvaluationVerdict(_Strict):
 class Evaluation(EvaluationVerdict):
     followUp: Literal["none", "refactor", "fix", "archive"]
     reportKey: str = Field(min_length=1)
+    reportUrl: str | None = None  # absent on older evaluations
     evaluatedAt: AwareDatetime
     taskId: UUID
     # What became of the follow-up: queued (a task is queued or running),

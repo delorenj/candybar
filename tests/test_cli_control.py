@@ -160,7 +160,10 @@ class FakeApi:
     """urlopen stand-in routing on (METHOD, path); records every request."""
 
     def __init__(self) -> None:
-        self.routes: dict[tuple[str, str], Any] = {}
+        self.routes: dict[tuple[str, str], Any] = {
+            ("GET", f"/candybars/{cid}/profile"): {"evaluation": None}
+            for cid in (ID_ALPHA, ID_BETA, ID_SMOKE)
+        }
         self.calls: list[Call] = []
 
     def on(self, method: str, path: str, response: Any) -> Self:
@@ -466,6 +469,16 @@ def _show_routes(fake: FakeApi, detail: dict[str, Any], runner: dict[str, Any], 
     fake.on("GET", f"/candybars/{detail['id']}/runner", runner)
     fake.on("GET", f"/candybars/{detail['id']}/cost", cost_route(detail["name"], detail["id"], detail["cost"]))
     fake.on("GET", f"/candybars/{detail['id']}/invocations", {"candybarId": detail["id"], "invocations": runs})
+
+
+def test_show_evaluation_report_link(listing: FakeApi) -> None:
+    _show_routes(listing, {**ALPHA, "totalInvoked": 0, "totalSuccessful": 0},
+                 {"runner": None, "entrypoint": "/x"}, [])
+    listing.on("GET", f"/candybars/{ID_ALPHA}/profile", {"evaluation": {"reportUrl": "https://example.org/report.md"}})
+    result = invoke_cli(["show", "alpha-report"])
+    assert result.exit_code == 0 and "https://example.org/report.md" in result.output
+    body = json.loads(invoke_cli(["show", "alpha-report", "--json"]).output)
+    assert body["evaluation"]["reportUrl"] == "https://example.org/report.md"
 
 
 def test_show_prints_definition_totals_and_runs(listing: FakeApi, frozen_now: datetime) -> None:
@@ -1485,6 +1498,10 @@ class Live:
         async def get_invocation(session: Any, invocation_id: UUID) -> Any:
             return self.get_invocation(invocation_id)
 
+        async def get_profile(session: Any, candybar_id: UUID) -> None:
+            return None
+
+        monkeypatch.setattr(app_module, "get_profile", get_profile)
         monkeypatch.setattr(app_module, "list_invocations", list_invocations)
         monkeypatch.setattr(app_module, "get_invocation", get_invocation)
         monkeypatch.setattr(control, "_now", lambda: NOW)

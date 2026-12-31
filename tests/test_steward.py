@@ -313,7 +313,10 @@ def make(reg: Reg, opencode: ScriptedOpenCode, *, local_repo: Path | None = None
     async def context(**kwargs: Any) -> ContextBundle:
         return ContextBundle(
             definition=kwargs["definition"], runner=kwargs["runner"], entrypoint=kwargs["entrypoint"],
-            invocations=kwargs["invocations"], profile=profile if profile is not None else kwargs["profile"],
+            invocations=kwargs["invocations"], profile=profile if profile is not None else (kwargs["profile"] or (
+                {"project": {"id": "docker", "name": "Docker", "confidence": 1.0, "method": "manual"}}
+                if any(t.action == "evaluate" for t in reg.tasks.values()) else None
+            )),
             repo_slug="delorenj/DeLoContainers", local_repo=local_repo, checkout=local_repo,
             workdir=local_repo or Path("/tmp"),
         )
@@ -327,7 +330,7 @@ def make(reg: Reg, opencode: ScriptedOpenCode, *, local_repo: Path | None = None
 
     async def reports(**kwargs: Any) -> Any:
         calls.append(kwargs)
-        return SimpleNamespace(key=kwargs["evaluation"]["reportKey"])
+        return SimpleNamespace(key=kwargs["evaluation"]["reportKey"], url="https://example.org/report.md")
 
     steward = Steward(
         session_factory=_nullsession, publish=publish, opencode=opencode,  # type: ignore[arg-type]
@@ -464,7 +467,9 @@ def test_evaluate_suboptimal_stores_reports_and_queues_a_refactor(reg: Reg) -> N
     stored = reg.profiles[cb.id].evaluation
     assert stored["followUp"] == "refactor" and stored["taskId"] == str(task.id)
     assert stored["reportKey"] == task.report_key and stored["evaluatedAt"] == "2026-11-04T02:30:00Z"
+    assert stored["reportUrl"] == "https://example.org/report.md" and stored["reportUrl"] in task.summary
     [call] = steward.report_calls  # type: ignore[attr-defined]
+    assert call["project"] == "docker"
     assert "outcome: Suboptimal" in call["markdown"] and "type: candybar-evaluation" in call["markdown"]
     [follow] = [t for t in reg.tasks.values() if t.action == "refactor"]
     assert follow.parent_task_id == task.id and follow.model == "automaticai/auto/fast"
@@ -884,27 +889,22 @@ def test_report_key_is_unique_per_task_on_the_new_york_date() -> None:
     assert report_key("vault", NOW, other) != report_key("vault", NOW, task)
 
 
-def test_write_and_upload_writes_both_and_copies_both(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    log = tmp_path / "mc.log"
-    mc = tmp_path / "mc"
-    mc.write_text(f"#!/bin/sh\necho \"$@\" >> {log}\n")
-    mc.chmod(0o755)
-    monkeypatch.setenv("CANDYBAR_MC", str(mc))
-    ev = evaluation(reportKey="2026-11-03/candybar-evaluate-vault-2130-01a1a47d.md")
-    report = write_and_upload(name="vault", evaluation=ev, markdown="---\nx\n---\n", payload={"a": 1}, reports_dir=tmp_path / "Reports")
-    assert report.markdown.read_text() == "---\nx\n---\n"
-    assert report.markdown.name == "candybar-evaluate-vault-2130-01a1a47d.md"
-    assert json.loads(report.json.read_text()) == {"a": 1}
-    copied = log.read_text().splitlines()
-    assert copied == [
-        f"cp --quiet {report.markdown} delo/daily-reports/2026-11-03/candybar-evaluate-vault-2130-01a1a47d.md",
-        f"cp --quiet {report.json} delo/daily-reports/2026-11-03/candybar-evaluate-vault-2130-01a1a47d.json",
-    ]
-    mc.write_text("#!/bin/sh\necho denied >&2\nexit 1\n")
+def test_write_and_upload_requires_project(tmp_path: Path) -> None:
     from candybar.steward.reports import ReportError
 
-    with pytest.raises(ReportError, match="denied"):
-        write_and_upload(name="vault", evaluation=ev, markdown="m", payload={}, reports_dir=tmp_path / "Reports")
+    ev = evaluation(reportKey="2026-11-03/example.md")
+    with pytest.raises(ReportError, match="originating project"):
+        write_and_upload(name="vault", evaluation=ev, markdown="m", payload={}, project="", reports_dir=tmp_path)
+
+
+def test_evaluate_without_project_fails_before_followup(reg: Reg) -> None:
+    cb = reg.candybar()
+    task = reg.task(cb, "evaluate")
+    steward = make(reg, ScriptedOpenCode(block(_verdict("Suboptimal"))), profile={"project": None})
+    run(steward.handle_message(command_for(task)))
+    assert task.status == "failed" and "originating project" in task.error
+    assert not steward.report_calls  # type: ignore[attr-defined]
+    assert not any(t.action == "refactor" for t in reg.tasks.values())
 
 
 def test_the_role_is_registered() -> None:

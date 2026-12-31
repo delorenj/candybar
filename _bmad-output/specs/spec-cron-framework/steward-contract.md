@@ -75,8 +75,8 @@ Evaluation = {
   followUpStatus: "queued" | "done" | "flagged" | "failed" | null,   // what became of the follow-up (null: none)
   followUpTaskId: uuid | null,                                       // the fix / refactor task, when one runs
   followUpNote: string | null,      // why, when the status is not the task's own outcome: "cancelled by operator"
-  reportKey: string,        // S3 key under delo/daily-reports/, e.g.
-                            // 2026-11-03/candybar-evaluate-restic-vault-2130-01a1a47d.md (HHMM New York, task id[:8])
+  reportKey: string,        // local report key <date>/<stem>.md; JSON sibling is used by follow-ups
+  reportUrl: string | null, // verified artifact entry URL; absent on older evaluations
   evaluatedAt: ts, taskId: uuid
 }
 ```
@@ -173,7 +173,9 @@ clock). It consumes the command with a durable consumer, at most 2 tasks at a ti
      `~/code/DeLoDocs/Reports/<YYYY-MM-DD in America/New_York>/candybar-evaluate-<name>-<HHMM>-<task id[:8]>.md`
      (HHMM in New York; one report per task, so a second evaluate the same day never overwrites the first;
      frontmatter `date, type: candybar-evaluation, candybar, outcome, generated_by: candybar-steward`) and a sibling
-     `.json`, copies both with `mc cp` to `delo/daily-reports/<date>/`, stores `reportKey`, then runs the follow-up
+     `.json`, publishes Markdown through `publish.py` under the profile's project and verifies the served bytes.
+     A missing project, pending or failed receipt, timeout or byte mismatch fails the task before the follow-up.
+     Stores `reportKey` and `reportUrl`, then runs the follow-up
      (a protected candybar's archive or refactor is `flagged` instead) and records `followUpStatus` /
      `followUpTaskId`.
    - fix: the agent repairs, makes the change take effect in what the runner executes (`systemctl --user

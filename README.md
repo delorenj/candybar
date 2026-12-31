@@ -538,8 +538,10 @@ In short:
   checkout is found by its git remote, symlinks resolve to the repo they
   point into, a `transition_exec` wrapper to the script it wraps) and
   applies the answer. Evaluate writes
-  `~/code/DeLoDocs/Reports/<NY date>/candybar-evaluate-<name>-<HHMM>-<task8>.{md,json}`,
-  copies both to `delo/daily-reports/<date>/`, and runs the follow-up:
+  `~/code/DeLoDocs/Reports/<NY date>/candybar-evaluate-<name>-<HHMM>-<task8>.{md,json}`.
+  It publishes the Markdown through `publish.py` under the profile's project and
+  records a verified `reportUrl`; the JSON sibling remains local for follow-ups.
+  Missing project or unverified publication fails the evaluation before follow-up.
   Suboptimal queues a `refactor`, Drifted a `fix`, Orphaned archives,
   Nominal does nothing; the evaluation records `followUpStatus`. A
   protected candybar never gets an automatic refactor or archive (those

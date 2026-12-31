@@ -1,12 +1,7 @@
 """Evaluate reports (steward-contract.md section 4, evaluate).
 
-`~/code/DeLoDocs/Reports/<YYYY-MM-DD in America/New_York>/candybar-evaluate-<name>-<HHMM>-<task8>.md`
-(HHMM in New York; task8 = the evaluate task id's first 8 characters, so a
-second evaluate the same day never overwrites the first) with front matter
-`date, type: candybar-evaluation, candybar, outcome, generated_by:
-candybar-steward`, plus a sibling `.json`; both are copied with `mc cp` to
-`delo/daily-reports/<date>/` (the hindsight analyzer's precedent). The
-stored `reportKey` is `<date>/<stem>.md`.
+`reportKey` identifies the local Markdown and JSON siblings. Markdown is published
+through the installed artifact client; the JSON remains local for follow-ups.
 """
 
 from __future__ import annotations
@@ -15,6 +10,9 @@ import asyncio
 import json
 import os
 import subprocess
+import sys
+import urllib.error
+import urllib.request
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -24,9 +22,7 @@ from zoneinfo import ZoneInfo
 
 REPORTS_DIR_ENV = "CANDYBAR_REPORTS_DIR"
 DEFAULT_REPORTS_DIR = Path.home() / "code" / "DeLoDocs" / "Reports"
-S3_PREFIX_ENV = "CANDYBAR_REPORTS_S3"
-DEFAULT_S3_PREFIX = "delo/daily-reports"
-MC_ENV = "CANDYBAR_MC"
+PUBLISHER = Path.home() / ".agents" / "skills" / "artifacts" / "scripts" / "publish.py"
 REPORT_ZONE = ZoneInfo("America/New_York")
 
 
@@ -40,7 +36,7 @@ class Report:
     key: str
     markdown: Path
     json: Path
-    s3: tuple[str, str]
+    url: str
 
 
 def report_date(moment: datetime) -> str:
@@ -134,20 +130,18 @@ def render_markdown(
     return "\n".join(front + body)
 
 
-def _mc() -> str:
-    return os.environ.get(MC_ENV, "mc")
-
-
 def write_and_upload(
     *,
     name: str,
     evaluation: dict[str, Any],
     markdown: str,
     payload: dict[str, Any],
+    project: str,
     reports_dir: Path | None = None,
-    s3_prefix: str | None = None,
 ) -> Report:
-    """Write both files, then `mc cp` both. Blocking; raises ReportError on any failure."""
+    """Write local siblings and publish only Markdown; fail unless current bytes match."""
+    if not isinstance(project, str) or not project.strip():
+        raise ReportError("evaluation has no originating project; enrich or set the project first")
     date, _, file_name = evaluation["reportKey"].partition("/")
     stem = file_name.removesuffix(".md") or f"candybar-evaluate-{name}"
     root = (reports_dir or Path(os.environ.get(REPORTS_DIR_ENV) or DEFAULT_REPORTS_DIR)).expanduser()
@@ -160,19 +154,31 @@ def write_and_upload(
         json_path.write_text(json.dumps(payload, indent=2, default=str) + "\n", encoding="utf-8")
     except OSError as exc:
         raise ReportError(f"could not write the report under {folder}: {exc}") from exc
-    prefix = (s3_prefix or os.environ.get(S3_PREFIX_ENV) or DEFAULT_S3_PREFIX).rstrip("/")
-    targets = (f"{prefix}/{date}/{md_path.name}", f"{prefix}/{date}/{json_path.name}")
-    for source, target in zip((md_path, json_path), targets, strict=True):
-        try:
-            done = subprocess.run(
-                [_mc(), "cp", "--quiet", str(source), target],
-                capture_output=True, text=True, timeout=60, check=False,
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise ReportError(f"mc cp {source.name} failed: {exc}") from exc
-        if done.returncode != 0:
-            raise ReportError(f"mc cp {source.name} -> {target} failed: {(done.stderr or done.stdout).strip()[:300]}")
-    return Report(date=date, key=evaluation["reportKey"], markdown=md_path, json=json_path, s3=targets)
+    try:
+        done = subprocess.run(
+            [sys.executable, str(PUBLISHER), str(md_path), "--name", stem,
+             "--project", project, "--date", date],
+            capture_output=True, text=True, timeout=60, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ReportError(f"artifact publisher failed: {exc}") from exc
+    if done.returncode != 0:
+        raise ReportError(f"artifact publisher failed: {(done.stderr or done.stdout).strip()[:300]}")
+    lines = done.stdout.strip().splitlines()
+    try:
+        receipt = json.loads("\n".join(lines[:-1]))
+        url = receipt["entry_url"]
+        if (receipt.get("ok") is not True or receipt.get("state") not in
+                {"published", "duplicate", "superseded"} or not isinstance(url, str)
+                or not url.startswith("https://") or lines[-1] != url):
+            raise ValueError("publication not terminal or receipt URL invalid")
+        with urllib.request.urlopen(url, timeout=20) as response:
+            served = response.read()
+        if served != md_path.read_bytes():
+            raise ValueError("served report differs from local report")
+    except (ValueError, KeyError, IndexError, TypeError, OSError, urllib.error.URLError) as exc:
+        raise ReportError(f"artifact publication not verified: {exc}") from exc
+    return Report(date=date, key=evaluation["reportKey"], markdown=md_path, json=json_path, url=url)
 
 
 async def write_and_upload_async(**kwargs: Any) -> Report:

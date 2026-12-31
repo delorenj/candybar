@@ -96,7 +96,7 @@ def print_task(task: dict[str, Any]) -> None:
     if task.get("sessionId"):
         lines.append(("session", task["sessionId"]))
     if task.get("reportKey"):
-        lines.append(("report", f"delo/daily-reports/{task['reportKey']}"))
+        lines.append(("report key", task["reportKey"]))
     if task.get("invocationId"):
         lines.append(("proving run", task["invocationId"]))
     if task.get("parentTaskId"):
@@ -278,7 +278,7 @@ def profile(ref: RefArgument, as_json: JsonOption = False) -> None:
         for axis, entry in (evaluation.get("axes") or {}).items():
             typer.echo(f"  {axis:<12} {entry['rating']:<5} {entry['finding']}")
         typer.echo(f"  recommendation: {evaluation['recommendation']}")
-        typer.echo(f"  follow-up: {evaluation['followUp']}; report: delo/daily-reports/{evaluation['reportKey']}")
+        typer.echo(f"  follow-up: {evaluation['followUp']}; report: {evaluation.get('reportUrl') or evaluation['reportKey']}")
     else:
         typer.echo("evaluation: -")
 

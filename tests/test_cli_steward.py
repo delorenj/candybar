@@ -119,7 +119,7 @@ def test_steward_wait_follows_to_the_outcome(listing: FakeApi, no_sleep: None) -
     out = invoke_cli(["steward", "evaluate", "alpha-report", "--wait"])
     assert out.exit_code == 0, out.output
     assert "running (session ses_1)" in out.output and "outcome  Nominal" in out.output
-    assert "delo/daily-reports/2026-11-03/candybar-evaluate-alpha-report.md" in out.output
+    assert "report key  2026-11-03/candybar-evaluate-alpha-report.md" in out.output
 
 
 def test_steward_wait_on_a_failed_task_exits_1(listing: FakeApi, no_sleep: None) -> None:

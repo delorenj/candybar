@@ -617,11 +617,18 @@ def show(
         cost_detail = api.cost(candybar["id"])
     except ApiError as exc:
         raise _fail(exc) from exc
+    try:
+        profile = api.profile(candybar["id"])
+    except ApiError as exc:
+        typer.echo(f"warning: evaluation unavailable: {exc}", err=True)
+        profile = None
+    evaluation = (profile or {}).get("evaluation") or {}
     if as_json:
         _print_json(
             {
                 **detail,
                 **runner,
+                "evaluation": evaluation or None,
                 "invocations": runs,
                 "whatIf": cost_detail.get("whatIf", []),
                 "costThresholds": cost_detail.get("thresholds", {}),
@@ -648,6 +655,8 @@ def show(
         ("created", _when(detail.get("createdAt"), now)),
         *cost_lines(cost_detail.get("cost") or detail.get("cost"), cost_detail.get("whatIf"), now=now),
     ]
+    if evaluation.get("reportUrl"):
+        lines.append(("evaluation report", evaluation["reportUrl"]))
     if runner.get("runner"):
         lines.append(("runner", json.dumps(runner["runner"])))
     else:

@@ -873,8 +873,14 @@ class Steward:
             runs=bundle.invocations,
             follow_up_note=plan,
         )
-        await self._reports(
+        project = (bundle.profile or {}).get("project") or {}
+        project_id = project.get("id")
+        if not project_id:
+            raise ReportError("evaluation has no originating project; enrich or set the project first")
+        report = await self._reports(
             name=bundle.name,
+            project=project_id,
+            reports_dir=self._reports_dir,
             evaluation=payload,
             markdown=markdown,
             payload={
@@ -887,6 +893,7 @@ class Steward:
                 "invocations": bundle.invocations,
             },
         )
+        payload["reportUrl"] = report.url
         async with self._session() as session:
             await upsert_profile(session, candybar.id, {"evaluation": payload})
         await self._patch(task.id, {"outcome": verdict.outcome, "report_key": evaluation.reportKey})
@@ -902,7 +909,7 @@ class Steward:
             await self._mark_evaluation(candybar.id, task.id, result.status, result.task_id)
         return {
             "outcome": verdict.outcome,
-            "summary": f"{verdict.summary} Follow-up: {result.note}",
+            "summary": f"{verdict.summary} Follow-up: {result.note} Report: {report.url}",
             "report_key": evaluation.reportKey,
         }
 
