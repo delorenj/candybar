@@ -133,7 +133,7 @@ def test_publish_failure_replay_keeps_snapshot(project, phase) -> None:
 
 
 @pytest.mark.parametrize("project", [None, "genesis"])
-def test_abandoned_opt_in_retry_uses_snapshot(project) -> None:
+def test_unknown_opt_in_retry_never_uses_new_snapshot(project) -> None:
     async def scenario() -> None:
         store, bus = Store(), FakeBus()
         cmd = make_command()
@@ -160,8 +160,8 @@ def test_abandoned_opt_in_retry_uses_snapshot(project) -> None:
                           origin=origin, retry_abandoned=retry, run=run)
         msg = FakeMsg(cmd.model_dump_json().encode())
         await worker.handle_message(msg)
-        assert msg.acked == 1 and len(calls) == 1
-        assert [event.data.project for event in bus.events] == [project, project]
+        assert msg.naks and not msg.acked and not calls and not bus.events
+        assert row.result is None
     asyncio.run(scenario())
 
 
@@ -210,13 +210,13 @@ def test_crash_after_spawn_fence_never_executes_again(project) -> None:
                           fence_spawn=store.fence, run=run)
         msg = FakeMsg(cmd.model_dump_json().encode())
         await worker.handle_message(msg)
-        assert msg.acked == 1 and not runs and row.result == "fail"
-        assert all(event.data.project == project for event in bus.events)
+        assert msg.naks and not msg.acked and not runs and row.result is None
+        assert not bus.events
     asyncio.run(scenario())
 
 
 @pytest.mark.parametrize("project", [None, "genesis"])
-def test_deleted_after_retry_decision_finalizes_snapshot(project) -> None:
+def test_started_claim_never_retries_or_finalizes_on_deletion(project) -> None:
     async def scenario() -> None:
         store, bus = Store(), FakeBus()
         cmd = make_command()
@@ -235,8 +235,9 @@ def test_deleted_after_retry_decision_finalizes_snapshot(project) -> None:
                           fence_spawn=store.fence, retry_abandoned=retry)
         msg = FakeMsg(cmd.model_dump_json().encode())
         await worker.handle_message(msg)
-        assert msg.acked == 1 and not msg.termed
-        assert row.result == "fail" and bus.events[-1].data.project == project
+        assert msg.naks and not msg.acked and not msg.termed
+        assert row.result is None and not bus.events
+        assert store.entrypoint is not None
     asyncio.run(scenario())
 
 
@@ -275,7 +276,8 @@ def test_legacy_row_never_captures_current_binding() -> None:
                           record=store.record, publish=bus.publish, claim=store.claim, origin=forbidden)
         msg = FakeMsg(cmd.model_dump_json().encode())
         await worker.handle_message(msg)
-        assert msg.acked == 1 and bus.events[-1].data.project is None
+        assert msg.naks and not msg.acked and not bus.events
+        assert store.rows[cmd.idempotency_key].result is None
     asyncio.run(scenario())
 
 

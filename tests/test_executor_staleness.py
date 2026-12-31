@@ -3,7 +3,7 @@
 BLOODBANK_COMMANDS keeps commands for a week so a long outage loses nothing, so the
 stream no longer decides how old a command the executor may act on: COMMAND_MAX_AGE
 does. An expired invoke, of any trigger, is recorded `skipped(reason=expired)` and
-acked (never dropped silently); a lost run of one is recorded abandoned, never re-run.
+acked (never dropped silently); an unresolved run stays unknown, never re-run.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from uuid import uuid5
 
-from candybar.events.envelope import CandybarFailedEvent, CandybarSkippedEvent
+from candybar.events.envelope import CandybarSkippedEvent
 from candybar.executor.worker import (
     COMMAND_MAX_AGE,
     EXEC_NAMESPACE,
@@ -123,7 +123,7 @@ def test_a_recorded_command_is_still_answered_from_its_row_after_the_bound():
     assert all(not isinstance(e, CandybarSkippedEvent) for e in bus.events)
 
 
-def test_a_lost_run_of_an_expired_command_is_abandoned_even_when_opted_in():
+def test_a_lost_run_of_an_expired_command_remains_unknown_even_when_opted_in():
     store, bus = ClaimingStore(retry=True), FakeBus()
     cmd = aged(DAY + timedelta(hours=1))
     run(store.claim(type("C", (), {
@@ -134,9 +134,6 @@ def test_a_lost_run_of_an_expired_command_is_abandoned_even_when_opted_in():
     executor, runs = make_claiming_executor(store, bus)
     msg = DeliveredMsg(cmd.model_dump_json().encode(), num_delivered=2)
     run(executor.handle_message(msg))
-    assert runs == []
-    assert store.records[0].result == "fail"
-    assert store.records[0].error_message.startswith("abandoned")
-    (failed,) = bus.events
-    assert isinstance(failed, CandybarFailedEvent)
-    assert msg.acked == 1
+    assert not runs and not store.records and not bus.events
+    assert store.rows[cmd.idempotency_key].result is None
+    assert msg.naks and not msg.acked

@@ -3,8 +3,8 @@
 - A job writing NUL to stderr (a shell job, and a real Rust binary whose
   default panic hook prints a NUL) records once, acks, and never re-executes.
 - Hard-kill safety: the claim row commits before spawn; a redelivery of a
-  claimed-but-unfinished key is recorded failed/abandoned without a second
-  run, and `total_invoked` counts the key exactly once.
+  claimed-but-unfinished legacy key stays unknown without a second run,
+  and `total_invoked` counts the key exactly once.
 
 Uses throwaway candybar rows (deleted on teardown); the bus is an in-memory
 recorder, since the poison was always the Postgres write.
@@ -28,7 +28,7 @@ from prometheus_client import CollectorRegistry
 from candybar.events import build_candybar_invoke
 from candybar.events.envelope import CandybarFailedEvent
 from candybar.executor import ExecutorMetrics, ProcessRegistry, run_invocation
-from candybar.executor.worker import ABANDONED_MESSAGE, RETRY_ON_ABANDON_TAG, Executor
+from candybar.executor.worker import RETRY_ON_ABANDON_TAG, Executor
 from candybar.registry import (
     CandybarManifest,
     DuplicateInvocationError,
@@ -43,6 +43,7 @@ from candybar.registry import (
     session_scope,
 )
 from candybar.registry.models import Candybar
+from candybar.registry.store import fence_invocation_spawn
 from test_executor_integration import _ensure_schema
 
 pytestmark = pytest.mark.skipif(
@@ -110,6 +111,10 @@ class Harness:
         except DuplicateInvocationError:
             return False
 
+    async def fence(self, key: str) -> bool:
+        async with session_scope(self.engine) as session:
+            return await fence_invocation_spawn(session, key)
+
     async def retry_abandoned(self, candybar_id: UUID) -> bool:
         async with session_scope(self.engine) as session:
             tags = await candybar_tags(session, candybar_id)
@@ -133,6 +138,7 @@ class Harness:
             registry=ProcessRegistry(),
             metrics=ExecutorMetrics(CollectorRegistry()),
             claim=self.claim,
+            fence_spawn=self.fence,
             retry_abandoned=self.retry_abandoned,
         )
 
@@ -223,9 +229,8 @@ def test_rust_panic_with_nul_records_once(tmp_path: Path, monkeypatch) -> None:
     _nul_stderr_round_trip(tmp_path, monkeypatch, str(binary), "bad�byte")
 
 
-def test_hard_killed_claim_is_abandoned_not_rerun(tmp_path: Path, monkeypatch) -> None:
-    """The executor died (SIGKILL/OOM) after claiming: only the claim row
-    survived. The redelivery records it abandoned without spawning again."""
+def test_hard_killed_claim_stays_unknown_not_rerun(tmp_path: Path, monkeypatch) -> None:
+    """A missing owner is not proof of the target's outcome or cessation."""
     _ensure_schema()
     monkeypatch.setenv("CANDYBAR_WORK_ROOT", str(tmp_path / "work"))
     monkeypatch.setenv("CANDYBAR_CGROUP_ROOT", "")
@@ -253,12 +258,11 @@ def test_hard_killed_claim_is_abandoned_not_rerun(tmp_path: Path, monkeypatch) -
 
             msg = Msg(cmd.model_dump_json().encode(), num_delivered=2)
             await harness.executor().handle_message(msg)
-            assert harness.spawns == 0 and msg.acked == 1
+            assert harness.spawns == 0 and not msg.acked and msg.naks
             row = await harness.by_key(cmd.idempotency_key)
-            assert row.result == "fail" and row.error_message == ABANDONED_MESSAGE
-            assert row.finished_at is not None
-            assert await _counters(engine, cid) == (1, 0)  # counted once, never successful
-            assert isinstance(harness.events[-1], CandybarFailedEvent)
+            assert row.result is None and row.finished_at is None
+            assert await _counters(engine, cid) == (1, 0)
+            assert not harness.events
         finally:
             await _drop(engine, cid)
             await engine.dispose()
@@ -266,7 +270,7 @@ def test_hard_killed_claim_is_abandoned_not_rerun(tmp_path: Path, monkeypatch) -
     asyncio.run(asyncio.wait_for(scenario(), timeout=60))
 
 
-def test_opted_in_lost_run_reruns_and_counts_once(tmp_path: Path, monkeypatch) -> None:
+def test_opted_in_unknown_run_stays_unresolved_and_counts_once(tmp_path: Path, monkeypatch) -> None:
     _ensure_schema()
     monkeypatch.setenv("CANDYBAR_WORK_ROOT", str(tmp_path / "work"))
     monkeypatch.setenv("CANDYBAR_CGROUP_ROOT", "")
@@ -291,10 +295,10 @@ def test_opted_in_lost_run_reruns_and_counts_once(tmp_path: Path, monkeypatch) -
             )
             msg = Msg(cmd.model_dump_json().encode(), num_delivered=2)
             await harness.executor().handle_message(msg)
-            assert harness.spawns == 1 and msg.acked == 1
+            assert harness.spawns == 0 and not msg.acked and msg.naks
             row = await harness.by_key(cmd.idempotency_key)
-            assert row.result == "success"
-            assert await _counters(engine, cid) == (1, 1)
+            assert row.result is None
+            assert await _counters(engine, cid) == (1, 0)
         finally:
             await _drop(engine, cid)
             await engine.dispose()

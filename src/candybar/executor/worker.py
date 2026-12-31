@@ -311,6 +311,9 @@ class Executor:
         # check-then-add in `_execute` is await-free, so one event-loop pass
         # can never admit two runs of one candybar.
         self._live: set[UUID] = set()
+        # An observed outcome survives transient persistence errors in this process.
+        # A replacement executor must retain uncertainty rather than invent an outcome.
+        self._observed: dict[str, tuple[TerminalInvocation, dict | None]] = {}
 
     def _observe(self, rec: TerminalInvocation) -> None:
         """Metrics never fail an invocation: log and carry on."""
@@ -373,6 +376,14 @@ class Executor:
             log.exception("dedupe read failed for %s; requesting redelivery", key)
             await msg.nak(delay=1)  # type: ignore[attr-defined]
             return
+        if existing is not None and existing.result is not None:
+            self._observed.pop(key, None)
+            await self._republish_terminal(existing, envelope, msg)
+            return
+        if key in self._observed:
+            rec, hook = self._observed[key]
+            await self._finalize(rec, envelope, key, msg, hook=hook)
+            return
         if existing is None:
             if self._expired(envelope):
                 await self._skip(envelope, key, msg, SKIP_EXPIRED)
@@ -386,14 +397,10 @@ class Executor:
     async def _handle_lost_run(
         self, row: Invocation, envelope: CandybarInvokeCommand, key: str, msg: object
     ) -> None:
-        """A claimed-but-unfinished key on (re)delivery: the run was lost.
-
-        In-process duplicates never get here (`_inflight`), so the claim's
-        owner is gone: SIGKILL/OOM of the executor, or a terminal write that
-        failed. Finalize it `fail` as abandoned, never re-executing, unless the
-        candybar opted in with the `retry-on-abandon` tag.
-        """
-        if row.launch_state == "pending":
+        """Resume only a durable pre-spawn claim; started/legacy outcomes stay unknown."""
+        if row.launch_state == "pending" and self._fence_spawn is not None:
+            # The durable CAS below, not lock/connection liveness, grants the
+            # sole right to spawn. A lost CAS response leaves started unknown.
             if not await self._publish_invoked(
                 envelope, row.id, row.trigger, row.tick_id, row.origin_project, msg
             ):
@@ -404,46 +411,8 @@ class Executor:
                 claimed_row=row, pending_published=True,
             )
             return
-        if row.project_captured and not await self._publish_invoked(
-            envelope, row.id, row.trigger, row.tick_id, row.origin_project, msg
-        ):
-            return
-        try:
-            retry = await self._retry_allowed(row.candybar_id, msg)
-        except Exception:
-            log.exception("retry opt-in read failed for %s; requesting redelivery", key)
-            await msg.nak(delay=1)  # type: ignore[attr-defined]
-            return
-        if retry and self._expired(envelope):
-            log.warning("lost invocation %s is past the staleness bound; not re-running it", row.id)
-            retry = False
-        if retry:
-            log.warning("re-running lost invocation %s (%s opted in)", row.id, RETRY_ON_ABANDON_TAG)
-            await self._execute(
-                envelope, key, msg, invocation_id=row.id, claimed=True,
-                captured_project=row.origin_project if row.project_captured else None,
-                invoked_published=True, claimed_trigger=row.trigger, claimed_row=row,
-            )
-            return
-        log.warning("invocation %s was lost mid-run; recording it abandoned", row.id)
-        rec = TerminalInvocation(
-            invocation_id=row.id,
-            candybar_id=row.candybar_id,
-            trigger=row.trigger,
-            tick_id=row.tick_id,
-            idempotency_key=key,
-            result="fail",
-            exit_code=None,
-            runtime_ms=None,
-            error_message=ABANDONED_MESSAGE,
-            stderr_tail=None,
-            token_spend=0,
-            cost_usd=None,
-            started_at=row.started_at,
-            finished_at=datetime.now(UTC),
-            origin_project=row.origin_project if row.project_captured else None,
-        )
-        await self._finalize(rec, envelope, key, msg)
+        log.warning("invocation %s remains unresolved; requesting redelivery", row.id)
+        await msg.nak(delay=60)  # type: ignore[attr-defined]
 
     async def _retry_allowed(self, candybar_id: UUID, msg: object) -> bool:
         if self._retry_abandoned is None:
@@ -658,7 +627,8 @@ class Executor:
                 on_wait=msg.in_progress,  # type: ignore[attr-defined]
             )
         except Exception:
-            # With a claim, the redelivery records the run abandoned.
+            # The durable claim remains uncertain on redelivery. Never infer
+            # that an exception proves the target stopped or may run again.
             log.exception("execution crashed for %s; requesting redelivery", key)
             await msg.nak(delay=1)  # type: ignore[attr-defined]
             return
@@ -724,10 +694,9 @@ class Executor:
         if winner is not None and winner.result is not None:
             await self._republish_terminal(winner, envelope, msg)
             return
-        # The winner claimed milliseconds ago and is running it now: it owns
-        # the outcome. Running a second copy is exactly what the claim prevents.
-        log.info("%s claimed by a concurrent delivery; not executing twice", key)
-        await msg.ack()  # type: ignore[attr-defined]
+        # A concurrent or unresolved claim does not prove completion.
+        log.info("%s blocked by an unresolved claim; requesting redelivery", key)
+        await msg.nak(delay=5)  # type: ignore[attr-defined]
 
     async def _finalize(
         self,
@@ -745,6 +714,9 @@ class Executor:
         it cannot run twice) and not for a failure the executor's own shutdown
         caused.
         """
+        # Cache before the first write. Retry the observed result and original
+        # failure-hook context, never the runner, if persistence is unavailable.
+        self._observed[key] = (rec, hook)
         try:
             inserted = await self._record(rec)
         except Exception:
@@ -762,12 +734,14 @@ class Executor:
                 log.exception("winner read failed for %s; requesting redelivery", key)
                 await msg.nak(delay=1)  # type: ignore[attr-defined]
                 return
-            if winner is not None:
+            if winner is not None and winner.result is not None:
+                self._observed.pop(key, None)
                 await self._republish_terminal(winner, envelope, msg)
-            else:  # pragma: no cover - winner rolled back too; retry cleanly
+            else:  # an unresolved row is not a committed terminal outcome
                 await msg.nak(delay=1)  # type: ignore[attr-defined]
             return
 
+        self._observed.pop(key, None)
         # The committed row is the once-per-execution anchor: metrics are
         # observed here and never on the redelivery/republish path (AD-9).
         self._observe(rec)
@@ -807,7 +781,7 @@ class Executor:
     ) -> None:
         """Redelivery with a recorded key: republish the terminal fact, ack."""
         if row.result is None:
-            await msg.ack()  # type: ignore[attr-defined]
+            await msg.nak(delay=60)  # type: ignore[attr-defined]
             return
         try:
             await self._publish(terminal_event_for(cmd, record_from_row(row)))

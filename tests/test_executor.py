@@ -1003,58 +1003,23 @@ def test_claim_row_commits_before_spawn() -> None:
     assert msg.acked == 1
 
 
-def test_hard_killed_run_is_abandoned_not_reexecuted() -> None:
-    """Regression (deferred hard-kill): the executor was SIGKILLed mid-run, so
-    the claim row is all that survived. Redelivery must NOT run the job again:
-    it records the run failed/abandoned, publishes failed, and acks."""
+def test_hard_killed_run_remains_unknown_without_reexecution() -> None:
     store, bus = ClaimingStore(), FakeBus()
     cmd = make_command()
-    started = datetime(2026, 10, 26, 12, 0, tzinfo=UTC)
     run(store.claim(type("C", (), {
         "idempotency_key": cmd.idempotency_key, "invocation_id": INVOCATION_ID,
-        "started_at": started,
+        "started_at": datetime(2026, 10, 26, 12, 0, tzinfo=UTC),
     })()))
-    store.events.clear()
     executor, runs = make_claiming_executor(store, bus)
-    msg = DeliveredMsg(cmd.model_dump_json().encode(), num_delivered=2)
-    run(executor.handle_message(msg))
-
-    assert runs == []
-    rec = store.records[0]
-    assert rec.result == "fail" and rec.exit_code is None
-    assert rec.error_message.startswith("abandoned")
-    assert rec.started_at == started
-    (failed,) = bus.events
-    assert isinstance(failed, CandybarFailedEvent)
-    assert failed.id == lifecycle_event_id("fail", INVOCATION_ID)
-    assert msg.acked == 1 and not msg.naks
-
-    # A further redelivery dedupes on the now-terminal row: still no run.
-    again = FakeMsg(cmd.model_dump_json().encode())
-    run(executor.handle_message(again))
-    assert runs == [] and len(store.records) == 1 and again.acked == 1
+    for delivery in (2, 3):
+        msg = DeliveredMsg(cmd.model_dump_json().encode(), num_delivered=delivery)
+        run(executor.handle_message(msg))
+        assert msg.naks and not msg.acked and not msg.termed
+    assert not runs and not store.records and not bus.events
+    assert store.rows[cmd.idempotency_key].result is None
 
 
-def test_abandoned_run_reexecutes_when_opted_in() -> None:
-    store, bus = ClaimingStore(retry=True), FakeBus()
-    cmd = make_command()
-    run(store.claim(type("C", (), {
-        "idempotency_key": cmd.idempotency_key, "invocation_id": INVOCATION_ID,
-        "started_at": datetime.now(UTC),
-    })()))
-    store.events.clear()
-    executor, runs = make_claiming_executor(store, bus)
-    msg = DeliveredMsg(cmd.model_dump_json().encode(), num_delivered=2)
-    run(executor.handle_message(msg))
-    assert len(runs) == 1
-    assert store.events == ["run", "record"]  # no second claim: the row exists
-    assert store.records[0].result == "success"
-    assert msg.acked == 1
-
-
-def test_opted_in_retry_is_bounded_by_delivery_count() -> None:
-    from candybar.executor.worker import ABANDON_RETRY_MAX_DELIVERIES
-
+def test_retry_opt_in_does_not_rerun_unknown_claim() -> None:
     store, bus = ClaimingStore(retry=True), FakeBus()
     cmd = make_command()
     run(store.claim(type("C", (), {
@@ -1062,13 +1027,27 @@ def test_opted_in_retry_is_bounded_by_delivery_count() -> None:
         "started_at": datetime.now(UTC),
     })()))
     executor, runs = make_claiming_executor(store, bus)
-    msg = DeliveredMsg(cmd.model_dump_json().encode(), ABANDON_RETRY_MAX_DELIVERIES + 1)
+    msg = DeliveredMsg(cmd.model_dump_json().encode(), num_delivered=2)
     run(executor.handle_message(msg))
-    assert runs == []
-    assert store.records[0].error_message.startswith("abandoned")
+    assert not runs and not store.records and not bus.events
+    assert msg.naks and not msg.acked
 
 
-def test_lost_claim_race_to_a_running_delivery_acks_without_running() -> None:
+def test_unknown_claim_remains_unresolved_after_many_deliveries() -> None:
+    store, bus = ClaimingStore(retry=True), FakeBus()
+    cmd = make_command()
+    run(store.claim(type("C", (), {
+        "idempotency_key": cmd.idempotency_key, "invocation_id": INVOCATION_ID,
+        "started_at": datetime.now(UTC),
+    })()))
+    executor, runs = make_claiming_executor(store, bus)
+    msg = DeliveredMsg(cmd.model_dump_json().encode(), num_delivered=100)
+    run(executor.handle_message(msg))
+    assert not runs and not store.records and not bus.events
+    assert msg.naks and not msg.acked
+
+
+def test_lost_claim_race_to_running_delivery_naks_without_running() -> None:
     store, bus = ClaimingStore(), FakeBus()
     cmd = make_command()
     real_by_key = store.by_key
@@ -1078,7 +1057,6 @@ def test_lost_claim_race_to_a_running_delivery_acks_without_running() -> None:
         nonlocal reads
         reads += 1
         if reads == 1:
-            # Another executor claims between our dedupe read and our claim.
             row = await real_by_key(key)
             await store.claim(type("C", (), {
                 "idempotency_key": key, "invocation_id": INVOCATION_ID,
@@ -1091,8 +1069,8 @@ def test_lost_claim_race_to_a_running_delivery_acks_without_running() -> None:
     executor, runs = make_claiming_executor(store, bus)
     msg = FakeMsg(cmd.model_dump_json().encode())
     run(executor.handle_message(msg))
-    assert runs == [] and store.records == []
-    assert msg.acked == 1 and not msg.naks
+    assert not runs and not store.records and not bus.events
+    assert msg.naks and not msg.acked
 
 
 def test_claim_failure_naks_without_running() -> None:

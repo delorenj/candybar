@@ -160,6 +160,7 @@ WorkQueue stream is unchanged, and there is no host/container routing field.
   roll back to an old executor while captured rows exist. Confirm canonical
   Bloodbank schemas first, then migrate and start only matching new executors.
   This is a release prerequisite, not an authorization to deploy.
+- **CAND-65 outage recovery:** the live executor no longer uses CAND-64's advisory admission lock. Fresh claims serialize on the registration row and refuse another unresolved invocation for the same job. A durable pending claim may resume through the atomic spawn fence; started and legacy unknown outcomes stay unresolved, never abandoned or retried on inference. An observed terminal result is retried in the same process without respawn. See [`docs/cand-65-recovery.md`](../docs/cand-65-recovery.md). This bounded recovery does not accept or deploy the held `fix/cand-64-ownership` branch or close CAND-64's cross-executor outcome recovery.
 - **Logs:** `journalctl --user -u candybar-executor -f`.
 - **Jobs' environment:** the unit's `PATH` leads with the repo `.venv/bin`
   (python + `candybar_sdk`) and the mise shims (node, ...). Secrets reach jobs
