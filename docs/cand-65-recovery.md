@@ -24,3 +24,14 @@ At 2026-12-31 approximately 02:20 UTC the executor durable had over 11,000 pendi
 - Unfinished legacy/captured claims are retained without guessed failure, retry or duplicate spawn.
 - Focused executor/registry tests and independent correctness review pass; report broader failures honestly.
 - No schema-guard bypass, live database downgrade, new clock, queue purge or activation of the held CAND-64 candidate.
+
+## Rollout result (2026-12-31 UTC)
+
+- 02:29: `456c6c0` started against schema 0011 with the guard open. The backlog drained to zero through the normal stale, disabled and coalescing checks; nothing was purged.
+- That release had a fault: an unresolved claim blocked its job for good. `gib-house-bot` and `mobile-deploy-hub-catchup` stayed stopped because of their December 12 rows. `69926ed` limits the block to claims made since the running executor started. The executor was restarted with it at 02:46.
+- Both jobs succeeded on their next natural fires. The four old unresolved rows keep their unknown outcome.
+- The restart terminated one run of `ipm-internal-dashboard`, recorded as failed. Its 02:51 run succeeded.
+- Enabled Cranks: green-in-between fired at 02:33 and 02:48, tolt at 02:36 and 02:51, both on schedule. Earshot ran one catch-up fire at 02:30 and sent a message; its next scheduled fire is 05:50.
+- Enabled, archived and schedule settings matched the 439-row baseline at 02:33. Afterwards two leaked test registrations, `itest-claim-7790f597e998` and `itest-claim-e9e0463d2485`, were paused: their scripts no longer exist.
+- `newapi-allowances`, `dev-journal-reconcile` and `play-review-watch` still fail. Each was already failing before the outage.
+- The whole test suite was not rerun. Its earlier run had one unrelated failure, the schedule mismatch in `test_wave11_reconciliation.py`.
