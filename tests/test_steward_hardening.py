@@ -553,7 +553,7 @@ def test_an_ordinary_candybar_is_not_protected() -> None:
 
 
 def test_orphaned_on_a_protected_candybar_is_flagged_not_archived(reg: Reg) -> None:
-    cb = reg.candybar("watchdog-canary", tags=["smoke", "watchdog"])
+    cb = reg.candybar("watchdog-canary", tags=["smoke", "watchdog", "project:docker"])
     task = reg.task(cb, "evaluate", model="automaticai/auto")
     steward = make(reg, ScriptedOpenCode(block(_verdict("Orphaned"))))
     run(steward.handle_message(command_for(task)))

@@ -68,6 +68,7 @@ from ..events.builders import (
     build_candybar_updated,
 )
 from ..events.envelope import CandybarStewardCommand, Envelope
+from ..project import PROJECT_TAG_PREFIX, project_of_tags
 from ..registry import (
     STEWARD_TASK_LIST_MAX,
     active_steward_task,
@@ -274,6 +275,19 @@ def _error_text(exc: BaseException) -> str:
     if not isinstance(exc, (StewardError, OpenCodeError, AnswerError, ReportError, JevError)):
         text = f"{type(exc).__name__}: {text}"
     return text[:ERROR_MAX]
+
+
+def _registered_project(bundle: ContextBundle) -> str:
+    """Use the registry ownership tag, not the advisory enrichment profile."""
+    tags = bundle.definition.get("tags") or []
+    project_tags = [tag for tag in tags if isinstance(tag, str) and tag.startswith(PROJECT_TAG_PREFIX)]
+    projects = {project_of_tags([tag]) for tag in project_tags}
+    if None in projects or len(projects) != 1:
+        raise ReportError("evaluation has no unique registered originating project tag")
+    project_id = next(iter(projects))
+    if not project_id or project_id != project_id.strip():
+        raise ReportError("evaluation has an invalid registered originating project tag")
+    return project_id
 
 
 class Steward:
@@ -841,6 +855,7 @@ class Steward:
 
     async def _evaluate(self, task: Any, candybar: Any) -> dict[str, Any]:
         bundle = await self._bundle(candybar)
+        project_id = _registered_project(bundle)
         template = self._template("evaluate")
         verdict: EvaluationVerdict = await self._converse(
             task, bundle, self._render(template, task, bundle), validate_verdict
@@ -873,10 +888,6 @@ class Steward:
             runs=bundle.invocations,
             follow_up_note=plan,
         )
-        project = (bundle.profile or {}).get("project") or {}
-        project_id = project.get("id")
-        if not project_id:
-            raise ReportError("evaluation has no originating project; enrich or set the project first")
         report = await self._reports(
             name=bundle.name,
             project=project_id,

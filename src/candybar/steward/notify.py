@@ -36,7 +36,7 @@ from ..events.envelope import (
     StewardTaskFailedEvent,
 )
 from ..transition_exec import notify as hermes_send
-from .reports import DEFAULT_REPORTS_DIR, REPORTS_DIR_ENV
+from .reports import DEFAULT_REPORTS_DIR, REPORTS_DIR_ENV, report_json_path
 
 log = logging.getLogger(__name__)
 
@@ -108,7 +108,17 @@ def render(task: StewardTaskData, config: NotifyConfig) -> str | None:
         lines += ["", _clip(body)]
     lines.append("")
     if task.report_key:
-        lines.append(f"Report: {config.reports_dir / task.report_key}")
+        # The report's task-specific sibling only contains a URL after byte verification.
+        url = None
+        try:
+            record = json.loads(report_json_path(task.report_key, config.reports_dir).read_text(encoding="utf-8"))
+            evaluation = record.get("evaluation") or {}
+            candidate = evaluation.get("reportUrl")
+            if str(evaluation.get("taskId")) == str(task.task_id) and isinstance(candidate, str):
+                url = candidate if candidate.startswith("https://") else None
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        lines.append(f"Report: {url or config.reports_dir / task.report_key}")
     lines.append(f"Open: {config.holocene}?tab=definitions&open={task.candybar_id}")
     lines.append(f"Task: {task.task_id}")
     return "\n".join(lines)

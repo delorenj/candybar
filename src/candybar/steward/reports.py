@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -45,7 +46,9 @@ def report_date(moment: datetime) -> str:
 
 def report_stem(name: str, moment: datetime, task_id: UUID | str) -> str:
     local = moment.astimezone(REPORT_ZONE)
-    return f"candybar-evaluate-{name}-{local:%H%M}-{str(task_id)[:8]}"
+    # Put the full identity before the job name: publish.py caps artifact names
+    # at 200 characters, so a long candybar name must not truncate the UUID.
+    return f"candybar-evaluate-{UUID(str(task_id)).hex}-{name[:140]}-{local:%H%M}"
 
 
 def report_key(name: str, moment: datetime, task_id: UUID | str) -> str:
@@ -178,6 +181,27 @@ def write_and_upload(
             raise ValueError("served report differs from local report")
     except (ValueError, KeyError, IndexError, TypeError, OSError, urllib.error.URLError) as exc:
         raise ReportError(f"artifact publication not verified: {exc}") from exc
+    # Only a verified URL may enter the parent-specific follow-up record. Replace
+    # atomically so a failed write cannot leave a truncated recovery document.
+    verified_payload = {**payload, "evaluation": {**evaluation, "reportUrl": url}}
+    temporary: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=folder, delete=False) as output:
+            temporary = output.name
+            json.dump(verified_payload, output, indent=2, default=str)
+            output.write("\n")
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, json_path)
+        temporary = None
+    except OSError as exc:
+        raise ReportError(f"could not persist verified report under {folder}: {exc}") from exc
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
     return Report(date=date, key=evaluation["reportKey"], markdown=md_path, json=json_path, url=url)
 
 

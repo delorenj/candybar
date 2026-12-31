@@ -170,12 +170,12 @@ clock). It consumes the command with a durable consumer, at most 2 tasks at a ti
      (`https://jev.delo.sh/typesafe/v1/systemone`, model `jev-1.13.0`, one `noul` per project, accept P >= 0.6,
      highest wins) over the name, description, tags, overview and paths; no match leaves `project` null.
    - evaluate: `evaluation` → writes
-     `~/code/DeLoDocs/Reports/<YYYY-MM-DD in America/New_York>/candybar-evaluate-<name>-<HHMM>-<task id[:8]>.md`
-     (HHMM in New York; one report per task, so a second evaluate the same day never overwrites the first;
+     `~/code/DeLoDocs/Reports/<YYYY-MM-DD in America/New_York>/candybar-evaluate-<full task UUID hex>-<name>-<HHMM>.md`
+     (HHMM in New York; full UUID keeps concurrent reports distinct; historical keys remain readable;
      frontmatter `date, type: candybar-evaluation, candybar, outcome, generated_by: candybar-steward`) and a sibling
-     `.json`, publishes Markdown through `publish.py` under the profile's project and verifies the served bytes.
-     A missing project, pending or failed receipt, timeout or byte mismatch fails the task before the follow-up.
-     Stores `reportKey` and `reportUrl`, then runs the follow-up
+     `.json`, publishes Markdown through `publish.py` under the registered `project:<name>` owner and verifies served bytes.
+     Missing, invalid or ambiguous owner tags, pending or failed receipt, timeout or byte mismatch fail before follow-up.
+     Stores the verified `reportUrl` in the local JSON sibling and profile with `reportKey`, then runs the follow-up
      (a protected candybar's archive or refactor is `flagged` instead) and records `followUpStatus` /
      `followUpTaskId`.
    - fix: the agent repairs, makes the change take effect in what the runner executes (`systemctl --user

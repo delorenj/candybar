@@ -119,7 +119,7 @@ jobs:
 
 
 def test_a_protected_suboptimal_is_flagged_not_refactored(reg: Reg) -> None:
-    cb = reg.candybar("restic-vault", tags=["migrated"])
+    cb = reg.candybar("restic-vault", tags=["migrated", "project:docker"])
     task = reg.task(cb, "evaluate", model="automaticai/auto")
     steward = make(reg, ScriptedOpenCode(block(_verdict("Suboptimal"))))
     run(steward.handle_message(command_for(task)))
@@ -134,7 +134,7 @@ def test_a_protected_suboptimal_is_flagged_not_refactored(reg: Reg) -> None:
 
 
 def test_a_protected_drifted_still_gets_its_fix(reg: Reg) -> None:
-    cb = reg.candybar("watchdog-canary", tags=["watchdog"])
+    cb = reg.candybar("watchdog-canary", tags=["watchdog", "project:docker"])
     task = reg.task(cb, "evaluate", model="automaticai/auto")
     run(make(reg, ScriptedOpenCode(block(_verdict("Drifted")))).handle_message(command_for(task)))
     [fix] = [t for t in reg.tasks.values() if t.action == "fix"]

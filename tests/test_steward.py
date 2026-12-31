@@ -168,7 +168,7 @@ class Reg:
 
     def candybar(self, name: str = "vault", **kw: Any) -> Any:
         row = SimpleNamespace(
-            id=uuid4(), name=name, description="d", tags=kw.pop("tags", []), schedule="30 4 * * *", timezone="UTC",
+            id=uuid4(), name=name, description="d", tags=kw.pop("tags", ["project:docker"]), schedule="30 4 * * *", timezone="UTC",
             noise=False, enabled=kw.pop("enabled", True), archived=kw.pop("archived", False),
             runner=kw.pop("runner", {"kind": "systemd", "unit": f"{name}.service"}), entrypoint="systemd",
             created_at=NOW, updated_at=NOW, total_invoked=3, total_successful=3, **kw,
@@ -463,7 +463,7 @@ def test_evaluate_suboptimal_stores_reports_and_queues_a_refactor(reg: Reg) -> N
     steward = make(reg, ScriptedOpenCode(block(_verdict("Suboptimal"))))
     run(steward.handle_message(command_for(task)))
     assert task.status == "succeeded" and task.outcome == "Suboptimal", task.error
-    assert task.report_key == f"2026-11-03/candybar-evaluate-vault-2130-{str(task.id)[:8]}.md"
+    assert task.report_key == f"2026-11-03/candybar-evaluate-{task.id.hex}-vault-2130.md"
     stored = reg.profiles[cb.id].evaluation
     assert stored["followUp"] == "refactor" and stored["taskId"] == str(task.id)
     assert stored["reportKey"] == task.report_key and stored["evaluatedAt"] == "2026-11-04T02:30:00Z"
@@ -883,8 +883,8 @@ def test_hermes_job_lookup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
 
 def test_report_key_is_unique_per_task_on_the_new_york_date() -> None:
     task = UUID("01a1a47d-0000-7000-8000-000000000000")
-    assert report_key("vault", NOW, task) == "2026-11-03/candybar-evaluate-vault-2130-01a1a47d.md"
-    assert report_key("vault", datetime(2026, 11, 4, 5, 0, tzinfo=UTC), task) == "2026-11-04/candybar-evaluate-vault-0000-01a1a47d.md"
+    assert report_key("vault", NOW, task) == f"2026-11-03/candybar-evaluate-{task.hex}-vault-2130.md"
+    assert report_key("vault", datetime(2026, 11, 4, 5, 0, tzinfo=UTC), task) == f"2026-11-04/candybar-evaluate-{task.hex}-vault-0000.md"
     other = UUID("01a1a48e-0000-7000-8000-000000000000")
     assert report_key("vault", NOW, other) != report_key("vault", NOW, task)
 
@@ -898,7 +898,7 @@ def test_write_and_upload_requires_project(tmp_path: Path) -> None:
 
 
 def test_evaluate_without_project_fails_before_followup(reg: Reg) -> None:
-    cb = reg.candybar()
+    cb = reg.candybar(tags=[])
     task = reg.task(cb, "evaluate")
     steward = make(reg, ScriptedOpenCode(block(_verdict("Suboptimal"))), profile={"project": None})
     run(steward.handle_message(command_for(task)))
