@@ -129,6 +129,59 @@ def test_repo_rogue_service_and_deleted_timer(tmp_path):
     assert policy.repo_lint(tmp_path, {})["status"] == "pass"
 
 
+def _repo(path):
+    subprocess.run(["git", "init", "-q", str(path)], check=True)
+    return path
+
+
+def test_repo_flags_a_cloudflare_worker_cron_in_jsonc(tmp_path):
+    repo = _repo(tmp_path)
+    (repo / "infra").mkdir()
+    config = repo / "infra/wrangler.jsonc"
+    config.write_text(
+        '{\n  // nightly prune, "17 9 * * *" in a comment\n  "name": "site",\n  /* a\n     block */\n'
+        '  "vars": {"url": "https://example.test/*x*/"},\n  "triggers": {\n    "crons": ["17 9 * * *",],\n  },\n}\n')
+    report = policy.repo_lint(repo, {})
+    assert report["status"] == "fail"
+    [row] = report["violations"]
+    assert row["id"].startswith("repo:infra/wrangler.jsonc:cron:") and "*" not in row["id"]
+    assert "'17 9 * * *'" in row["message"] and "(line 8)" in row["message"]
+
+    # The recorded exception covers that one cron, not the next one someone adds.
+    approval = {"id": row["id"], "owner": "ops", "reason": "approved"}
+    assert policy.repo_lint(repo, {row["id"]: approval}) == {
+        "status": "pass", "violations": [], "unknown": [], "approved": [approval]}
+    config.write_text('{"triggers": {"crons": ["17 9 * * *", "*/5 * * * *"]}}')
+    assert [v["message"].split("'")[1] for v in policy.repo_lint(repo, {row["id"]: approval})["violations"]] == ["*/5 * * * *"]
+
+    config.write_text('{"triggers": {"crons": []}}')  # how a deploy removes a live trigger
+    assert policy.repo_lint(repo, {})["status"] == "pass"
+
+
+def test_repo_flags_worker_crons_in_toml_and_named_environments(tmp_path):
+    repo = _repo(tmp_path)
+    (repo / "wrangler.toml").write_text(
+        'name = "site"\n# crons = ["0 1 * * *"]\n[triggers]\ncrons = ["0 2 * * *"]\n'
+        '[env.staging.triggers]\ncrons = ["0 3 * * *"]\n')
+    messages = [row["message"] for row in policy.repo_lint(repo, {})["violations"]]
+    assert len(messages) == 2
+    assert "'0 2 * * *' (line 4)" in messages[0]
+    assert "'0 3 * * *' in env staging (line 6)" in messages[1]
+
+
+def test_repo_ignores_vendored_worker_configs_and_never_passes_an_unreadable_one(tmp_path):
+    repo = _repo(tmp_path)
+    vendored = repo / "node_modules/pkg"
+    vendored.mkdir(parents=True)
+    (vendored / "wrangler.json").write_text('{"triggers": {"crons": ["* * * * *"]}}')
+    (repo / "wrangler.json").write_text('{"name": "no triggers"}')
+    assert policy.repo_lint(repo, {})["status"] == "pass"
+    for broken in ('{"triggers": ', '[]', '{"triggers": {"crons": "* * * * *"}}'):
+        (repo / "wrangler.json").write_text(broken)
+        report = policy.repo_lint(repo, {})
+        assert (report["status"], report["unknown"]) == ("unknown", ["wrangler.json: malformed wrangler config"])
+
+
 def test_policy_rejects_blank_owner_or_wildcard(tmp_path):
     path = tmp_path / "policy.json"
     for entry in [{"id": "foo", "owner": "", "reason": "reason"}, {"id": "systemd:*", "owner": "ops", "reason": "reason"}]:

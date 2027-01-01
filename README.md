@@ -919,7 +919,7 @@ commands and the by-hand rollback: [`deploy/migration/README.md`](deploy/migrati
 
 ```bash
 cd ~/code/33GOD/candybar
-uv run candybar doctor --repo .                  # repo gate: new .timer files fail, .service is fine
+uv run candybar doctor --repo .                  # repo gate: new .timer files and Cloudflare Worker crons fail, .service is fine
 uv run candybar doctor --repo . --live --json    # read-only host audit
 ```
 
@@ -1008,7 +1008,11 @@ additive. Daily CAND-63 facts use a separate request-time report-day attribution
 the shared identity boundary here is the explicit receipt/session identifiers,
 not a change to that daily calculation.
 
-`doctor` enforces the single-clock rule. The live audit reads the registry,
+`doctor` enforces the single-clock rule. `--repo` also reads every `wrangler.json`,
+`wrangler.jsonc` and `wrangler.toml` and fails on a non-empty `triggers.crons` (top
+level or `env.<name>`), naming the file, line and expression: a Cloudflare Worker cron
+is a clock outside Candybar. An empty list passes, because that is how a deploy
+removes a live trigger. The live audit reads the registry,
 every Hermes profile job store, user and system systemd timers, and user and
 `/etc` crontabs, and reports native recurring clocks that are not Candybars.
 Exit 0 passes, 1 means bypass clocks were found, and 2 means an inventory

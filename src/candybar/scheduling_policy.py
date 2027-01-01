@@ -14,6 +14,7 @@ import plistlib
 import re
 import subprocess
 import sys
+import tomllib
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -583,6 +584,54 @@ def audit(inventory: dict, exceptions: dict, *, base: str | None = None) -> dict
             "counts": counts, "not_audited": inventory.get("not_audited", []) if isinstance(inventory, dict) else []}
 
 
+WRANGLER_FILES = {"wrangler.json", "wrangler.jsonc", "wrangler.toml"}
+WORKER_REMEDY = ("not a Candybar; register the job in Candybar, have it call the Worker, and set the "
+                 "trigger list to [] (an empty list is what removes a live Worker cron on deploy)")
+# A string, a line comment, a block comment, or a comma before a closing bracket.
+_JSONC = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', re.DOTALL)
+_TRAILING_COMMA = re.compile(r'("(?:\\.|[^"\\])*")|,(?=\s*[}\]])')
+
+
+def _jsonc(text: str) -> str:
+    """Plain JSON with the same line numbers: comments blanked, trailing commas dropped."""
+    def blank(found: re.Match) -> str:
+        token = found.group(0)
+        return token if token.startswith('"') else "\n" * token.count("\n")
+
+    return _TRAILING_COMMA.sub(lambda found: found.group(1) or "", _JSONC.sub(blank, text))
+
+
+def wrangler_crons(path: Path) -> list[dict]:
+    """Every Cloudflare Worker cron a wrangler config declares: `{env, cron, line}`.
+
+    `triggers.crons` exists at the top level and inside each `env.<name>`. An
+    empty list declares no clock. Raises ValueError or TypeError on a config that
+    cannot be read as one, so the caller reports unknown instead of clean.
+    """
+    text = path.read_text()
+    if path.suffix == ".toml":
+        config = tomllib.loads(text)
+        text = "\n".join("" if line.lstrip().startswith("#") else line for line in text.splitlines())
+    else:
+        text = _jsonc(text)
+        config = json.loads(text)
+    environments = (config.get("env") or {}) if isinstance(config, dict) else None
+    if not isinstance(environments, dict):
+        raise TypeError("wrangler config or its env is not an object")
+    rows = []
+    for env, scope in [("", config), *sorted(environments.items())]:
+        triggers = scope.get("triggers") if isinstance(scope, dict) else None
+        if triggers is None:
+            continue
+        crons = triggers.get("crons", []) if isinstance(triggers, dict) else None
+        if not isinstance(crons, list) or any(not isinstance(cron, str) for cron in crons):
+            raise TypeError("wrangler triggers.crons is not a list of strings")
+        for cron in crons:
+            line = next((n for n, source in enumerate(text.splitlines(), 1) if cron in source), 1)
+            rows.append({"env": env, "cron": cron, "line": line})
+    return rows
+
+
 def repo_lint(root: Path, exceptions: dict) -> dict:
     violations, unknown, approved = [], [], []
     try:
@@ -590,9 +639,25 @@ def repo_lint(root: Path, exceptions: dict) -> dict:
         if files.returncode:
             raise ValueError("not a readable git repository")
         for relative in sorted(set(files.stdout.split("\0")) - {""}):
+            path = root / relative
+            if path.name in WRANGLER_FILES and "node_modules" not in path.parts and path.is_file():
+                try:
+                    found = wrangler_crons(path)
+                except (OSError, ValueError, TypeError):  # JSON, TOML, decoding errors are ValueErrors
+                    unknown.append(f"{relative}: malformed wrangler config")
+                    continue
+                for row in found:
+                    # A cron holds `*`, which exception ids may not: name it by its digest.
+                    key = f"repo:{relative}:cron:{digest(row['env'] + ' ' + row['cron'])}"
+                    if key in exceptions:
+                        approved.append(exceptions[key])
+                        continue
+                    where = f" in env {row['env']}" if row["env"] else ""
+                    violations.append({"id": key, "message": (
+                        f"Cloudflare Worker cron '{row['cron']}'{where} (line {row['line']}) is {WORKER_REMEDY}")})
+                continue
             if not relative.endswith(".timer"):
                 continue
-            path = root / relative
             if not path.is_file():
                 continue  # tracked deletion is a retired timer
             content = path.read_text()
