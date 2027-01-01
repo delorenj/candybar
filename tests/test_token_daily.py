@@ -615,6 +615,7 @@ def test_share_shift_down_is_said_as_a_drop():
     assert "intended change" in act[0]["action"]
 
 
+@needs_window
 def test_journal_window_comes_from_the_shared_helper_and_live_config(tmp_path, monkeypatch):
     import json as _json
     from datetime import date as _date
