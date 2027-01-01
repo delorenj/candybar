@@ -672,7 +672,10 @@ curl https://candybar.delo.sh/schedule/next
 This returns the single `current` row, the same row `/schedule` marks current
 in any window that contains it. Poll it when the stream is unavailable. It is
 cheap: it reads the definitions and the skips stored at or after the next
-tick, never the history, and does one `next_fire` lookup per candybar. A
+tick, never the history, and does one `next_fire` lookup per candybar. Each
+definition carries its own answer as `nextFire` (`GET /candybars` and every
+single-definition response): however far out it is, or null when the candybar
+never fires again. A
 skipped day costs one step, not one per fire. Budget: under 50 ms (in-memory)
 and under 100 ms (real Postgres) for 200 candybars. You get a 404 problem when
 nothing will fire: the registry is empty, or no schedule fires again.

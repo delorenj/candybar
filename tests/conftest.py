@@ -23,21 +23,23 @@ os.environ.setdefault("CANDYBAR_SCHEMA_GUARD", "off")
 os.environ.setdefault("CANDYBAR_CHECKOUT_ROOTS", "")
 
 
-# The API's cost reads (`list_costs`, `get_cost`, `refresh_costs`) are SQL, and
-# most API unit tests drive the routes over an in-memory registry whose
-# "session" is a stand-in object. Against a stand-in there is no cost table:
-# every candybar is simply not aggregated yet. Live-Postgres tests hand the
-# routes a real AsyncSession and get the real functions.
+# The API's cost reads (`list_costs`, `get_cost`, `refresh_costs`) and the skip
+# read behind `nextFire` (`list_skips`) are SQL, and most API unit tests drive
+# the routes over an in-memory registry whose "session" is a stand-in object.
+# Against a stand-in there is no table: every candybar is simply not aggregated
+# yet and has no skips. Live-Postgres tests hand the routes a real AsyncSession
+# and get the real functions; a test about skips patches its own.
 import pytest
 
 
 @pytest.fixture(autouse=True)
-def _cost_store_without_a_database(monkeypatch: pytest.MonkeyPatch) -> None:
+def _stores_without_a_database(monkeypatch: pytest.MonkeyPatch) -> None:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     import candybar.api.app as app_module
 
-    real = {name: getattr(app_module, name) for name in ("list_costs", "get_cost", "refresh_costs")}
+    names = ("list_costs", "get_cost", "refresh_costs", "list_skips")
+    real = {name: getattr(app_module, name) for name in names}
 
     async def list_costs(session):
         return await real["list_costs"](session) if isinstance(session, AsyncSession) else {}
@@ -52,6 +54,10 @@ def _cost_store_without_a_database(monkeypatch: pytest.MonkeyPatch) -> None:
             return await real["refresh_costs"](session, candybar_id, **kwargs)
         return 0
 
+    async def list_skips(session, *window):
+        return await real["list_skips"](session, *window) if isinstance(session, AsyncSession) else []
+
+    monkeypatch.setattr(app_module, "list_skips", list_skips)
     monkeypatch.setattr(app_module, "list_costs", list_costs)
     monkeypatch.setattr(app_module, "get_cost", get_cost)
     monkeypatch.setattr(app_module, "refresh_costs", refresh_costs)
