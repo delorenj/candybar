@@ -259,7 +259,8 @@ class Executor:
         on_failure: Callable[..., Awaitable[None]] = run_on_failure,
         enabled: Callable[[UUID], Awaitable[bool | None]] | None = None,
         unit_busy: Callable[[str], Awaitable[bool | None]] | None = None,
-        fire_context: Callable[[UUID], Awaitable[tuple[str, str] | None]] | None = None,
+        fire_context: Callable[[UUID], Awaitable[tuple[str | ScheduleStrategy, str] | None]] | None = None,
+        reserved_context: Callable[[str], Awaitable[tuple[bool, str | None, str | None] | None]] | None = None,
         skip_set: Callable[[UUID, tzinfo, datetime, datetime], Awaitable[SkipSet]] | None = None,
         command_max_age: timedelta = COMMAND_MAX_AGE,
         now: Callable[[], datetime] | None = None,
@@ -296,6 +297,7 @@ class Executor:
         self._enabled = enabled
         self._unit_busy = unit_busy
         self._fire_context = fire_context
+        self._reserved_context = reserved_context
         self._skip_set = skip_set
         self._claim = claim
         self._retry_abandoned = retry_abandoned
@@ -369,15 +371,6 @@ class Executor:
 
     async def _handle_claimed(self, envelope: CandybarInvokeCommand, key: str, msg: object) -> None:
         """Dedupe, then execute — with `key` claimed in-process."""
-        if self._deleted is not None:
-            try:
-                if await self._deleted(envelope.data.candybar_id):
-                    await msg.ack()  # type: ignore[attr-defined]
-                    return
-            except Exception:
-                log.exception("tombstone read failed for %s; requesting redelivery", key)
-                await msg.nak(delay=1)  # type: ignore[attr-defined]
-                return
         try:
             existing = await self._by_key(key)
         except Exception:
@@ -389,6 +382,15 @@ class Executor:
             self._observed.pop(key, None)
             await self._republish_terminal(existing, envelope, msg)
             return
+        if self._deleted is not None:
+            try:
+                if await self._deleted(envelope.data.candybar_id):
+                    await msg.ack()  # type: ignore[attr-defined]
+                    return
+            except Exception:
+                log.exception("tombstone read failed for %s; requesting redelivery", key)
+                await msg.nak(delay=1)  # type: ignore[attr-defined]
+                return
         if key in self._observed:
             rec, hook = self._observed[key]
             await self._finalize(rec, envelope, key, msg, hook=hook)
@@ -853,14 +855,26 @@ class Executor:
         # keep the 2m threshold only for relabeling a survivor `misfire`.
         if fire >= now.replace(second=0, microsecond=0):
             return None
-        context = await self._fire_context(envelope.data.candybar_id)
-        if context is None:
-            # Deleted between dispatch and now: the unknown-candybar path in
-            # `_execute` already reported it; nothing sane to coalesce toward.
-            return None
-        schedule, tz_name = context
-        if isinstance(schedule, ScheduleStrategy) and schedule.finite:
+        reserved = await self._reserved_context(envelope.idempotency_key) if self._reserved_context else None
+        if reserved is not None and reserved[0]:
             return "missed"
+        if reserved is not None and not reserved[0] and reserved[1] is not None:
+            schedule, tz_name = reserved[1], reserved[2] or "UTC"
+        else:
+            context = await self._fire_context(envelope.data.candybar_id)
+            if context is None:
+                return None
+            schedule, tz_name = context
+            if isinstance(schedule, ScheduleStrategy) and schedule.finite:
+                if reserved is not None:
+                    # Legacy reservation with unknown cron must not be silently
+                    # skipped or run under a different variant. Retry for repair.
+                    raise ValueError("original cron schedule unavailable for reservation")
+                return "missed"
+        if isinstance(schedule, ScheduleStrategy):
+            if schedule.schedule is None:
+                raise ValueError("cron schedule unavailable for backlog check")
+            schedule = schedule.schedule
         if envelope.data.trigger == "misfire":
             return None
         try:

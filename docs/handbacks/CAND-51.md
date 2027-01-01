@@ -1,5 +1,63 @@
 # CAND-51 implementation checkpoint — explicitly unfinished acceptance
 
+## 2027-01-01 independent spec findings and repair candidate
+
+Independent review of `f7a93e4cf60f0fc3c01df9347538fedf758e177e`
+blocked AC-02/03/05: deleted identities acknowledged a retained terminal key
+before republishing its terminal fact, and a queued cron invocation was judged
+against an edited finite definition. The reviewer reproduced both against
+real executor and disposable PostgreSQL (injected publisher, not real broker).
+Other criteria remained partial; AC-07 and AC-08 were not accepted.
+
+This continuation merges main `cc950a8785cdcfe311716fc8a1df847a0f302af0`
+(merge `dd705ba9f2d1a494bb6e6ef05809cdcd7eb26aaa`). Terminal row lookup now
+precedes tombstone suppression so recorded outcomes can republish with stable
+identity while novel stale commands remain silent. Scheduled reservations now
+retain the original cron and timezone as well as finite provenance; backlog
+checks use that snapshot for cron coalescing and retain the finite late fence.
+A missing original cron on a legacy reservation whose definition is now finite
+fails closed for repair instead of silently skipping or executing it.
+Regression tests cover deletion after terminal commit, failed and duplicate
+terminal publication, rollback, silent new stale commands, cron-to-finite
+latest/coalesced behavior and the earlier finite/cron/manual controls.
+
+Exact repair-source gates (no source edits during these runs):
+
+- `heavy uv run pytest -q --tb=short`: **3145 passed, 148 skipped** in
+  202.91s; opt-in disposable integration tests are skipped by this gate.
+- With `CAND51_DISPOSABLE_PG=1`, `CANDYBAR_TEST_NATS=1` and disposable
+  loopback PG/NATS, `heavy uv run pytest -q tests/test_finite_integration.py
+  tests/test_finite_schemas.py tests/test_finite_schedules.py --tb=short`:
+  **42 passed**. Terminal-fact tests inject the publication adapter, while
+  the PubAck-loss test exercises real JetStream; neither proves a live daemon.
+- With `CANDYBAR_TEST_PG=1`, `CANDYBAR_TEST_NATS=1` and a fresh disposable
+  `*_test` database, `heavy uv run pytest -q tests/test_registry_integration.py
+  tests/test_heartbeat_integration.py tests/test_schedule_stream_integration.py
+  tests/test_manual_invoke_integration.py tests/test_executor_claim_integration.py
+  --tb=short`: **25 passed, 1 skipped**. The initial attempt used a disposable
+  DB without the required `_test` suffix and was refused by the fixture:
+  **12 passed, 1 skipped, 13 setup errors**; corrected by a fresh `_test` DB,
+  not by changing the guard.
+- `uv run ruff check .` and `git diff --check origin/main`: **passed**.
+  Alembic emitted its existing `path_separator` deprecation warnings.
+
+The earlier full-suite 3 context-sync failures were **not diagnosed**: the
+independent reviewer ran the candidate full suite normally with 3145 passed,
+145 skipped, and both candidate and base context-sync selections passed 7/7
+using the mandatory scratch basetemp. Do not attribute the earlier failures to
+`cache` or claim the cause established.
+
+Parent-supplied live doctor result: **exit 2, machine audit unknown**, with
+`update-notifier-download.timer` and `update-notifier-motd.timer` violations,
+and missing enabled owners `arnold-communications:62f830c78699` and
+`earshot-pm:b0a35860840f`. This is not a green machine audit and was not
+independently rerun by this worker. Preserve all findings.
+
+Independent spec recheck by the same reviewer and subsequent independent quality
+review are required; no self-approval, main landing, deployment, live canaries,
+or Gruvato retirement is authorized here. CAND-64's separately held ownership,
+systemd association and hook defects remain unresolved.
+
 ## 2027-01-01 durable reservation continuation (source candidate)
 
 The branch now commits invocation reservations and original envelopes before
@@ -22,12 +80,11 @@ complete long-running daemon. The earlier probe reproduced both defects.
 A full suite attempt after the initial implementation reported **3139 passed,
 145 skipped, 6 failed**: two test doubles did not account for the reservation
 lookup, one dispatcher role double rejected the new callback, and three
-unrelated context-sync tests rejected this profile's mandatory scratch path
-because it contains an excluded `cache` component. The two doubles and role
+context-sync tests failed for a cause not established. The two doubles and role
 wiring were subsequently fixed. A subsequent serial full-suite run returned
-**3142 passed, 145 skipped, 3 failed**: only the three unrelated context-sync
-scratch-path failures remain. They are not hidden or claimed green. A repeated
-legacy integration run on
+**3142 passed, 145 skipped, 3 failed**: the three context-sync failures remained
+then. The independent review's later full run and scratch-basetemp checks passed;
+see the current section above. A repeated legacy integration run on
 an already-used disposable database failed its intentional history-preserving
 migration downgrade; a fresh dedicated disposable database rerun passed
 **25 passed, 1 skipped**. Never weaken the downgrade guard.

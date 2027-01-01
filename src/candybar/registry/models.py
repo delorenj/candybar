@@ -97,6 +97,8 @@ class PendingInvocation(Base):
     candybar_id: Mapped[UUID] = mapped_column(ForeignKey("candybar_records.id"), nullable=False)
     fire_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finite: Mapped[bool] = mapped_column(nullable=False, default=False, server_default=false())
+    schedule: Mapped[str | None] = mapped_column(Text, nullable=True)
+    timezone: Mapped[str | None] = mapped_column(Text, nullable=True)
     envelope: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

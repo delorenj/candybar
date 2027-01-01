@@ -93,12 +93,15 @@ async def run_dispatcher(stop: asyncio.Event) -> None:
             async with session_scope(engine) as session:
                 return await list_schedules(session)
 
-        async def publish_command(event, finite):
-            await publish_invoke(lambda: session_scope(engine), sink.publish, event, finite=finite)
+        async def publish_command(event, entry):
+            await publish_invoke(
+                lambda: session_scope(engine), sink.publish, event,
+                finite=entry.dates is not None, schedule=entry.schedule, timezone=entry.timezone,
+            )
 
         async def publish(event):
             if event.type == TYPE_CANDYBAR_INVOKE:
-                await publish_command(event, False)
+                await publish_invoke(lambda: session_scope(engine), sink.publish, event)
                 return
             if event.type == TYPE_CANDYBAR_SKIPPED and event.data.tick_id:
                 fire = datetime.fromtimestamp(int(event.data.tick_id.removeprefix("tick:")) * 60, UTC)

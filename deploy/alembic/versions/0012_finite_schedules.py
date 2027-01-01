@@ -69,6 +69,8 @@ def upgrade() -> None:
         sa.Column("candybar_id", sa.Uuid(), sa.ForeignKey("candybar_records.id"), nullable=False),
         sa.Column("fire_time", sa.DateTime(timezone=True)),
         sa.Column("finite", sa.Boolean(), nullable=False, server_default=sa.false()),
+        sa.Column("schedule", sa.Text(), nullable=True),
+        sa.Column("timezone", sa.Text(), nullable=True),
         sa.Column("envelope", JSONB, nullable=True),
         sa.Column("published_at", sa.DateTime(timezone=True)),
         sa.Column("resolved_at", sa.DateTime(timezone=True)),

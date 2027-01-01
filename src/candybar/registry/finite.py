@@ -148,7 +148,10 @@ async def active_work(session: AsyncSession, candybar_id: UUID) -> bool:
     return invocation is not None or task is not None or pending is not None
 
 
-async def reserve_invoke(session: AsyncSession, command: Any, *, finite: bool | None = None) -> bool:
+async def reserve_invoke(
+    session: AsyncSession, command: Any, *, finite: bool | None = None,
+    schedule: str | None = None, timezone: str | None = None,
+) -> bool:
     """Persist the command and its schedule provenance under the identity lock.
 
     The caller commits before publication. An existing reservation keeps its
@@ -164,17 +167,29 @@ async def reserve_invoke(session: AsyncSession, command: Any, *, finite: bool | 
         return True
     tick = command.data.tick_id
     fire = datetime.fromtimestamp(int(tick.removeprefix("tick:")) * 60, UTC) if tick else None
+    is_finite = fire is not None and (row.dates is not None if finite is None else finite)
+    # Explicit dispatcher snapshots survive an edit between inventory and reserve.
+    # Legacy/direct callers snapshot the locked current cron when available.
+    cron = (schedule if timezone is not None else row.schedule) if fire is not None and not is_finite else None
+    zone = (timezone if timezone is not None else row.timezone) if cron is not None else None
     await session.execute(pg_insert(PendingInvocation).values(
         idempotency_key=command.idempotency_key, candybar_id=command.data.candybar_id, fire_time=fire,
-        finite=fire is not None and (row.dates is not None if finite is None else finite),
+        finite=is_finite, schedule=cron, timezone=zone,
         envelope=command.model_dump(mode="json"),
     ).on_conflict_do_nothing())
     return True
 
 
-async def pending_is_finite(session: AsyncSession, key: str) -> bool | None:
+async def pending_context(session: AsyncSession, key: str) -> tuple[bool, str | None, str | None] | None:
     pending = await session.get(PendingInvocation, key)
-    return pending.finite if pending is not None else None
+    if pending is None:
+        return None
+    return pending.finite, pending.schedule, pending.timezone
+
+
+async def pending_is_finite(session: AsyncSession, key: str) -> bool | None:
+    context = await pending_context(session, key)
+    return context[0] if context is not None else None
 
 
 async def release_invoke(session: AsyncSession, candybar_id: UUID, key: str, *, locked: bool = False) -> None:
@@ -301,10 +316,13 @@ async def _publish_reserved(factory, publish, key: str) -> None:
         pending.published_at = datetime.now(UTC)
 
 
-async def publish_invoke(factory, publish, command, *, finite: bool | None = None) -> bool:
+async def publish_invoke(
+    factory, publish, command, *, finite: bool | None = None,
+    schedule: str | None = None, timezone: str | None = None,
+) -> bool:
     """Commit reservation before sending; ambiguous failures retain the guard."""
     async with factory() as session:
-        if not await reserve_invoke(session, command, finite=finite):
+        if not await reserve_invoke(session, command, finite=finite, schedule=schedule, timezone=timezone):
             return False
     await _publish_reserved(factory, publish, command.idempotency_key)
     return True

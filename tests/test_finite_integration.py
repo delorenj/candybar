@@ -633,6 +633,197 @@ def test_deleted_command_is_suppressed_without_unknown_failure_or_spawn(finite_d
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("mode", ["exhaustion", "manual"])
+def test_terminal_fact_redelivery_survives_delete_and_publication_failure(finite_db, monkeypatch, mode):
+    from unittest.mock import AsyncMock
+
+    from candybar.events.builders import build_candybar_invoke
+    from candybar.executor.worker import Executor
+    from candybar.registry.store import get_run_target, invocation_by_key
+
+    monkeypatch.setenv("CANDYBAR_CGROUP_ROOT", "")
+
+    async def scenario():
+        engine = create_registry_engine(finite_db)
+        fire = future_minute()
+        published = []
+        try:
+            async with session_scope(engine) as session:
+                row = await register(session, [fire])
+            command = build_candybar_invoke(
+                candybar_id=row.id, name=row.name, trigger="scheduled",
+                tick_id=f"tick:{int(fire.timestamp()) // 60}",
+            )
+
+            async def by_key(key):
+                async with session_scope(engine) as session:
+                    return await invocation_by_key(session, key)
+
+            async def target(identity):
+                async with session_scope(engine) as session:
+                    return await get_run_target(session, identity)
+
+            async def deleted(identity):
+                async with session_scope(engine) as session:
+                    return await known_deleted(session, identity)
+
+            async def claim_run(run):
+                async with session_scope(engine) as session:
+                    await claim_invocation(session, run)
+                return True
+
+            async def record(run):
+                async with session_scope(engine) as session:
+                    await record_terminal_invocation(session, run)
+                if mode == "manual":
+                    with pytest.raises(RuntimeError):
+                        async with session_scope(engine) as session:
+                            assert await delete_definition(session, row.id)
+                            raise RuntimeError("rollback deletion")
+                    async with session_scope(engine) as session:
+                        assert not await known_deleted(session, row.id)
+                        assert await delete_definition(session, row.id)
+                else:
+                    async with session_scope(engine) as session:
+                        await recover_finite(session, fire + timedelta(minutes=1))
+                async with session_scope(engine) as session:
+                    assert await known_deleted(session, row.id)
+                return True
+
+            failures = 2
+
+            async def publish(event):
+                nonlocal failures
+                if event.type.endswith(".completed"):
+                    published.append(event)
+                    if failures:
+                        failures -= 1
+                        raise OSError("terminal publication failed")
+
+            executor = Executor(by_key=by_key, entrypoint=target, deleted=deleted,
+                                claim=claim_run, record=record, publish=publish)
+            for expected in ("nak", "nak", "ack", "ack"):
+                msg = AsyncMock(data=command.model_dump_json().encode())
+                await executor.handle_message(msg)
+                getattr(msg, expected).assert_awaited_once()
+            assert len(published) == 4
+            assert len({event.id for event in published}) == 1
+            async with session_scope(engine) as session:
+                assert len(await list_invocations(session, row.id, 20)) == 1
+            stale = build_candybar_invoke(candybar_id=row.id, name=row.name, trigger="manual")
+            msg = AsyncMock(data=stale.model_dump_json().encode())
+            await executor.handle_message(msg)
+            msg.ack.assert_awaited_once()
+            assert len(published) == 4
+        finally:
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_cron_snapshot_backlog_survives_variant_edit(finite_db, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from candybar.dispatcher.schedule import SkipSet
+    from candybar.dispatcher.worker import Dispatcher
+    from candybar.events.builders import build_tick_fired
+    from candybar.executor.worker import Executor
+    from candybar.registry.finite import pending_context, publish_invoke
+    from candybar.registry.store import (
+        get_fire_context,
+        get_run_target,
+        invocation_by_key,
+        list_schedules,
+    )
+
+    monkeypatch.setenv("CANDYBAR_CGROUP_ROOT", "")
+
+    async def scenario():
+        engine = create_registry_engine(finite_db)
+        old = datetime.now(UTC).replace(second=0, microsecond=0)
+        commands = []
+        events = []
+        try:
+            async with session_scope(engine) as session:
+                cron = await insert_candybar(session, CandybarManifest(
+                    name="cron-switch", schedule=f"{old.minute} {old.hour} * * *", entrypoint="/bin/true",
+                ))
+                later = await insert_candybar(session, CandybarManifest(
+                    name="cron-coalesce", schedule="* * * * *", entrypoint="/bin/true",
+                ))
+
+            async def schedules():
+                async with session_scope(engine) as session:
+                    return await list_schedules(session)
+
+            async def publish_snapshot(command, entry):
+                commands.append(command)
+                await publish_invoke(lambda: session_scope(engine), AsyncMock(), command,
+                                     finite=entry.dates is not None, schedule=entry.schedule,
+                                     timezone=entry.timezone)
+
+            dispatcher = Dispatcher(schedules, AsyncMock(), publish_invoke=publish_snapshot)
+            assert await dispatcher.dispatch(build_tick_fired(old)) == 2
+            async with session_scope(engine) as session:
+                for row in (cron, later):
+                    active = await lock_definition(session, row.id)
+                    assert active is not None
+                    await update_candybar(session, active, {
+                        "dates": [future_minute().replace(tzinfo=None).isoformat(timespec="minutes")],
+                    })
+
+            async def by_key(key):
+                async with session_scope(engine) as session:
+                    return await invocation_by_key(session, key)
+
+            async def target(identity):
+                async with session_scope(engine) as session:
+                    return await get_run_target(session, identity)
+
+            async def context(identity):
+                async with session_scope(engine) as session:
+                    return await get_fire_context(session, identity)
+
+            async def reserved(key):
+                async with session_scope(engine) as session:
+                    return await pending_context(session, key)
+
+            async def claim_run(run):
+                async with session_scope(engine) as session:
+                    await claim_invocation(session, run)
+                return True
+
+            async def record(run):
+                async with session_scope(engine) as session:
+                    await record_terminal_invocation(session, run)
+                return True
+
+            async def publish(event):
+                events.append(event)
+
+            async def settle(identity, fire, reason, key):
+                async with session_scope(engine) as session:
+                    await release_invoke(session, identity, key)
+
+            executor = Executor(by_key=by_key, entrypoint=target, claim=claim_run, record=record,
+                                publish=publish, fire_context=context, reserved_context=reserved,
+                                skip_set=AsyncMock(return_value=SkipSet()), settle_skip=settle,
+                                now=lambda: old + timedelta(minutes=1))
+            for command in commands:
+                message = AsyncMock(data=command.model_dump_json().encode())
+                await executor.handle_message(message)
+                message.ack.assert_awaited_once()
+            async with session_scope(engine) as session:
+                assert len(await list_invocations(session, cron.id, 20)) == 1
+                assert not await list_invocations(session, later.id, 20)
+            assert any(event.type.endswith(".completed") and event.data.candybar_id == cron.id for event in events)
+            assert any(event.type.endswith(".skipped") and event.data.candybar_id == later.id for event in events)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
 def test_resume_and_operator_skips_settle_durably_before_next_tick(finite_db):
     from fastapi.testclient import TestClient
 

@@ -28,6 +28,7 @@ from ..dispatcher.schedule import SkipSet, group_skips, widen_skip_window
 from ..registry.finite import (
     known_deleted,
     lock_definition,
+    pending_context,
     pending_is_finite,
     release_invoke,
     settle_occurrence,
@@ -174,6 +175,10 @@ async def _run_executor(stop: asyncio.Event) -> None:
             async with session_scope(engine) as session:
                 return await get_fire_context(session, candybar_id)
 
+        async def reserved_context(key):
+            async with session_scope(engine) as session:
+                return await pending_context(session, key)
+
         async def skip_set(candybar_id, tz, start, end) -> SkipSet:
             """AD-20 backlog check: the candybar's operator skips over a window.
 
@@ -217,6 +222,7 @@ async def _run_executor(stop: asyncio.Event) -> None:
             enabled=enabled,
             unit_busy=unit_busy,
             fire_context=fire_context,
+            reserved_context=reserved_context,
             skip_set=skip_set,
         )
         while not stop.is_set():
