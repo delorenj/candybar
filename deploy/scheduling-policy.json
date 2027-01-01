@@ -35,11 +35,6 @@
       "reason": "Canonical exclusion (b): recovers Hermes gateway execution dependency."
     },
     {
-      "id": "systemd:user:op-token-guard.timer",
-      "owner": "Candybar / infra owners",
-      "reason": "Canonical exclusion (b): repairs executor credential plumbing."
-    },
-    {
       "id": "systemd:user:asm-sweep.timer",
       "owner": "Candybar / infra owners",
       "reason": "Canonical exclusion (c): sub-minute 15s agent liveness guard."

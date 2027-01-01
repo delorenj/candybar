@@ -4269,9 +4269,9 @@ jobs:
   - systemctl --user disable --now op-token-guard.timer
   rollback:
   - systemctl --user enable --now /home/delorenj/.config/systemd/user/op-token-guard.timer
-  status: planned
-  candybar_id: null
-  cutover_at: null
+  status: cutover
+  candybar_id: 01a2d20c-c861-7807-8389-717d3ef5c7bc
+  cutover_at: '2027-01-01T16:19:43.421709Z'
   verification:
     invocation_id: null
     result: null
@@ -4282,3 +4282,7 @@ jobs:
     action: plan
     outcome: written
     detail: default disable/rollback commands for systemd-timer
+  - at: '2027-01-01T16:19:43.421709Z'
+    action: cutover
+    outcome: ok
+    detail: candybar 01a2d20c-c861-7807-8389-717d3ef5c7bc enabled; first fire 2027-01-01T17:15:00Z
