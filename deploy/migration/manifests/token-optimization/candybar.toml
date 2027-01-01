@@ -8,7 +8,7 @@
 # measured savings'. The weekly deterministic token-waste-sweep candybar now ranks spend for 0 tokens.
 [candybar]
 name = "token-optimization"
-description = "Daily token optimization and verification (was hermes peter-griffin:3684c5aa8eac); gates on token-usage-report manifest"
+description = "Weekly token optimization and verification (was hermes peter-griffin:3684c5aa8eac); gates on token-usage-report manifest"
 tags = ["migrated", "hermes-agent", "wave-7-17"]
 schedule = "23 6 * * 1"
 timezone = "America/New_York"
