@@ -595,7 +595,7 @@ def _adopted_migration(tmp_path):
 
 
 def test_registry_reads_do_not_hold_the_migration_ledger_lock(tmp_path):
-    file, ledger, api = _adopted_migration(tmp_path)
+    file, _ledger, api = _adopted_migration(tmp_path)
     assert reconcile(WatchConfig((), legacy=(file,)), api).ok
     assert api.probes and all(api.probes), api.probes
 
@@ -632,6 +632,7 @@ def test_migration_write_waits_a_bounded_time_for_a_running_migrate(tmp_path, mo
 
 def test_two_reconcilers_on_one_tree_leave_the_lock_free_for_migrate(tmp_path, monkeypatch):
     import time
+
     from candybar.migration.ledger import locked
     file, ledger, _ = _adopted_migration(tmp_path)
     api = FakeApi()

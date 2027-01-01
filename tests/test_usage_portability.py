@@ -1,10 +1,10 @@
 """A source install can move without changing Candybar's advertised contract."""
 
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 

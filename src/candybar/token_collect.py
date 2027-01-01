@@ -35,7 +35,7 @@ import urllib.parse
 import urllib.request
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 HERMES_HOME = Path.home() / ".hermes"
@@ -96,18 +96,18 @@ DISPATCH_HEAD = re.compile(rf"^({_KEY}) [—-]")
 # The dispatch phrase follows the ticket's full title, so it can sit well past 200 characters
 # (seen at 288 on 2026-12-08: HEYMA-18). FIRST_USER_CHARS is how much of the first message is read.
 FIRST_USER_CHARS = 1000
-CRANK = re.compile(r"crank (attention )?officer", re.I)
+CRANK = re.compile(r"crank (attention )?officer", re.IGNORECASE)
 TITLE_STAMP = re.compile(r"\s*·\s*\w{3} \d{2} \d{2}:\d{2}\s*$")
 # Signatures read off 2026-11-07..12-08 "other bloodbank" spend (first user message, anchored at its start).
 CI_FAILURE_HEAD = re.compile(r"^(?:The nightly test suite failed|The (?:CI|build|test) (?:run |job )?failed|CI failed)")
 COORDINATION_HEAD = re.compile(
     r"^(?:Coordination request|Work request from|Cross-project intake|Authori[sz]ed bounded ordinary owner-PM intake"
     r"|Owner-scoped intake referral|Urgent provider-owner intake|\S+ PM coordinating"
-    r"|{k} owner-boundary recovery coordination)".format(k=_KEY))
+    rf"|{_KEY} owner-boundary recovery coordination)")
 # Looser, checked last and only on bloodbank messages nothing above claimed: desk-to-desk interface work and
 # a director's request to a desk ("Marge Simpson (Director of HR) ...") read as coordination too.
 COORDINATION_WORDS = re.compile(r"\b(?:coordinat\w*|interface[- ](?:agreement|proposal)|cross-project|intake)\b"
-                                r"|^[A-Z][\w-]+(?: [A-Z][\w-]+)? \((?:Director|Head) of", re.I)
+                                r"|^[A-Z][\w-]+(?: [A-Z][\w-]+)? \((?:Director|Head) of", re.IGNORECASE)
 OWNER_HEAD = re.compile(r"^(?:Operator Jarad|Jarad (?:wants|asked|explicitly)|OWNER CORRECTION|Owner[- ]authori[sz]"
                         r"|Owner authorization|Owner-approved|PRIORITY IMPLEMENTATION ORDER)")
 _SIG_REF = re.compile(_KEY)
@@ -143,7 +143,7 @@ def report_window(day: date, tz: str = "America/New_York") -> tuple[datetime, da
 
 
 def latest_closed_day(now: datetime | None = None, tz: str = "America/New_York") -> date:
-    return window_module().latest_closed_date(now or datetime.now(timezone.utc), tz, 6)
+    return window_module().latest_closed_date(now or datetime.now(UTC), tz, 6)
 
 
 # --- desks ----------------------------------------------------------------------------------------
@@ -302,7 +302,7 @@ class DayFacts:
         out = []
         for k, (i, o, c, s) in self.facts.items():
             row = dict(zip(keys, k))
-            row.update({"input": int(round(i)), "output": int(round(o)), "calls": c, "sessions": len(s)})
+            row.update({"input": round(i), "output": round(o), "calls": c, "sessions": len(s)})
             if row["input"] or row["output"] or c:
                 out.append(row)
         return sorted(out, key=lambda r: -r["input"])
@@ -383,7 +383,7 @@ def _profile_pass(profile, db, lo, hi, ordered, starts, out) -> None:
             a = out[ordered[k].label].aux[(profile, task)]
             a[0] += i; a[1] += o; a[2] += c
     for sid in cands:
-        parent, source, started, last, tin, tout, calls, title = sessions[sid]
+        _parent, _source, _started, last, tin, tout, calls, _title = sessions[sid]
         rid = root[sid]
         rsource = sessions[rid][1]
         fu = first.get(rid, "")
@@ -437,7 +437,7 @@ def triage_receipts(windows: list[Window], path: Path | None = None) -> dict[str
     for line in lines:
         try:
             rec = json.loads(line)
-            ts = datetime.fromisoformat(str(rec["ts"]).replace("Z", "+00:00")).timestamp()
+            ts = datetime.fromisoformat(str(rec["ts"])).timestamp()
         except (ValueError, KeyError, TypeError):
             continue                       # a torn line is not an observation
         if rec.get("dry_run"):
@@ -560,11 +560,11 @@ def gateway_days(windows: list[Window], data: dict | None = None) -> dict:
         data = data if data is not None else tokies_json("trends", "--range", "7d", "--by", "consumer", "--bucket", "1h")
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
         return {w.label: {"available": False, "reason": f"tokies: {type(exc).__name__}: {str(exc)[:100]}"} for w in windows}
-    since = datetime.fromisoformat(data["covered_from"].replace("Z", "+00:00")).timestamp()
-    until = datetime.fromisoformat(data["until"].replace("Z", "+00:00")).timestamp()
+    since = datetime.fromisoformat(data["covered_from"]).timestamp()
+    until = datetime.fromisoformat(data["until"]).timestamp()
     step = data.get("bucket_s") or 3600
-    asof = datetime.fromisoformat(data["as_of"].replace("Z", "+00:00")).timestamp()
-    t0 = datetime.fromisoformat(data["since"].replace("Z", "+00:00")).timestamp()
+    asof = datetime.fromisoformat(data["as_of"]).timestamp()
+    t0 = datetime.fromisoformat(data["since"]).timestamp()
     out = {}
     for w in windows:
         if w.start < since or w.end > min(until, asof + step):
@@ -600,7 +600,7 @@ ALLOWANCE_MAX_PAGES = 600
 
 
 def _ts(value: str) -> datetime:
-    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    return datetime.fromisoformat(str(value))
 
 
 def allowance_days(ats: dict[str, datetime], lookback_days: int = 10, base: str = CANDYSTORE,

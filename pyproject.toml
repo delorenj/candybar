@@ -50,7 +50,7 @@ packages = ["src/candybar"]
 target-version = "py313"
 src = ["src", "tests"]
 # Lint only what this repo owns; template-managed tooling dirs are excluded.
-extend-exclude = [".mise", ".agents", "_bmad", "_bmad-output"]
+extend-exclude = [".mise", ".agents", "_bmad", "_bmad-output", "agents"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

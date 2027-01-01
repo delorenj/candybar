@@ -66,7 +66,7 @@ def resend_key() -> str:
     ref = host_setting("RESEND_API_KEY_REF")
     if not ref:
         raise RuntimeError("no RESEND_API_KEY and no RESEND_API_KEY_REF in ~/.config/33god/host.env")
-    out = subprocess.run(["op", "read", ref], capture_output=True, text=True, timeout=60)
+    out = subprocess.run(["op", "read", ref], capture_output=True, text=True, timeout=60, check=False)
     if out.returncode != 0 or not out.stdout.strip():
         raise RuntimeError(f"op read {ref} failed: {out.stderr.strip()[:160]}")
     return out.stdout.strip()
@@ -90,7 +90,7 @@ def dev_journal_link(day: date, wait_s: int = 0, poll_s: int = 30) -> dict:
     on_github = False
     try:
         out = subprocess.run(["gh", "api", f"repos/delorenj/DeLoDocs/contents/{rel}", "--jq", ".sha"],
-                             capture_output=True, text=True, timeout=30)
+                             capture_output=True, text=True, timeout=30, check=False)
         on_github = out.returncode == 0 and bool(out.stdout.strip())
     except (OSError, subprocess.SubprocessError):
         pass
@@ -144,7 +144,7 @@ def publish(site: Path, day: date, project: str = "candybar", name: str = "token
     try:
         out = subprocess.run(["python3", str(PUBLISH), str(site), "--name", name, "--project", project,
                               "--date", day.isoformat(), "--entry", "index.html"],
-                             capture_output=True, text=True, timeout=180)
+                             capture_output=True, text=True, timeout=180, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
         return {"ok": False, "error": f"publish: {exc}"}
     receipt = {}
@@ -301,7 +301,7 @@ def send(snap: dict, bundle: tr.Bundle, to: str = "jaradd@gmail.com", force: boo
 
 def gog(*args: str, timeout: float = 60) -> dict:
     out = subprocess.run(["gog", "-a", "jaradd@gmail.com", "--no-input", *args, "-j"], capture_output=True, text=True,
-                         timeout=timeout)
+                         timeout=timeout, check=False)
     if out.returncode != 0:
         raise RuntimeError((out.stderr or out.stdout).strip()[:300])
     return json.loads(out.stdout)

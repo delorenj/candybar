@@ -35,7 +35,7 @@ import time
 import uuid
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from candybar import token_collect as tc
@@ -78,8 +78,8 @@ def sig_id(*parts: str) -> str:
 
 def iso(ts: float | datetime) -> str:
     if isinstance(ts, (int, float)):
-        ts = datetime.fromtimestamp(ts, timezone.utc)
-    return ts.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        ts = datetime.fromtimestamp(ts, UTC)
+    return ts.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def pct(values: list[float], q: float) -> float | None:
@@ -146,7 +146,7 @@ def ticket_sizes(refs: list[str], timeout: float = 25) -> dict[str, dict]:
     def one(ref):
         try:
             out = subprocess.run(["px", "show", ref, "--json"], capture_output=True, text=True, timeout=timeout,
-                                 cwd=str(Path.home()))
+                                 check=False, cwd=str(Path.home()))
             data = json.loads(out.stdout)
             return ref, {"size": size_of(data["ticket"]), "observed_at": iso(time.time())}
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
@@ -336,7 +336,7 @@ def build_views(label: str, facts: tc.DayFacts, desks: dict, candy: dict, gatewa
     calls = sum(r["calls"] for r in rows)
     pre = facts.preamble
     sig_rows = sorted(({"workflow": wfk, "source": src, "signature": sig, "id": sig_id(wfk, src, sig),
-                        "input": int(round(v[0])), "sessions": len(v[1])}
+                        "input": round(v[0]), "sessions": len(v[1])}
                        for (wfk, src, sig), v in facts.sigs.items() if v[0] >= 1), key=lambda x: -x["input"])
     uncl_in = sum(w["input"] for w in workflows if w["key"] in tc.UNCLASSIFIED)
     return {
@@ -790,8 +790,8 @@ def build(days: list[date], base: str, home: Path, with_sizes: bool, out_dir: Pa
     desks = tc.desk_index(home)
     receipts = tc.triage_receipts(wins)
     # one newest-first walk serves every day's allowance view
-    allow_all = tc.allowance_days({w.label: datetime.fromtimestamp(w.end, timezone.utc) for w in wins})
-    generated = datetime.now(timezone.utc)
+    allow_all = tc.allowance_days({w.label: datetime.fromtimestamp(w.end, UTC) for w in wins})
+    generated = datetime.now(UTC)
     hist = history(days[0], 35, out_dir)
     sizes_all = None
     if with_sizes:      # one bounded px read per ticket for the whole run, not one per day
@@ -938,15 +938,15 @@ def cmd_run(args) -> int:
     span = rebuild_span(day) if not args.only_day else [day]
     try:
         snaps = build(span, args.base, args.hermes_home, with_sizes=not args.no_sizes)
-    except Exception as exc:  # noqa: BLE001 - the scheduler needs one honest failure line
+    except Exception as exc:
         write_result(False, f"token-cost {day}: build failed: {type(exc).__name__}: {exc}")
         raise
     for s in snaps:
         save(s)                       # keeps each day's delivery/artifact record, bumps its revision
     snap = snaps[-1]
     older = snaps[:-1]
-    msg = [f"token-cost {day}: {m(snap['totals']['hermes_input'])} Hermes tokens, {len(snap['analysis']['anomalies'])} anomalies, "
-           f"{len(snap['actions'])} actions"]
+    msg = [(f"token-cost {day}: {m(snap['totals']['hermes_input'])} Hermes tokens, {len(snap['analysis']['anomalies'])} anomalies, "
+           f"{len(snap['actions'])} actions")]
     if older:
         finals = [s["date"] for s in older if not s["basis"]["provisional"]]
         msg.append(f"rebuilt {len(older)} earlier day(s) {older[0]['date']}..{older[-1]['date']}"

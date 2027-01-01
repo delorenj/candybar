@@ -10,13 +10,12 @@ inline, themed light/dark by CSS variables, with a native tooltip on every mark.
 from __future__ import annotations
 
 import base64
-import math
 import html
 import json
+import math
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-
 
 W = 720
 FONT = "system-ui, -apple-system, 'Segoe UI', 'DejaVu Sans', sans-serif"
@@ -85,12 +84,12 @@ class Chart:
     table: list[list] = field(default_factory=list)   # header row first
     note: str = ""
     # the public page's version when the mail version names private things (first-message signatures)
-    public: "Chart | None" = None
+    public: Chart | None = None
 
     def themed(self, palette: dict) -> str:
         return self.svg.replace("<!--STYLE-->", svg_style(palette), 1)
 
-    def for_page(self) -> "Chart":
+    def for_page(self) -> Chart:
         return self.public or self
 
 
@@ -134,10 +133,10 @@ def stacked(key, title, subtitle, items, names=("direct", "subagents"), label_w=
     height = top + band * max(len(items), 1) + 26
     vmax = nice_max(max((a + b for _, a, b in items), default=0))
     plot_w = W - label_w - 90
-    parts = [f'<rect class="s1" x="{label_w}" y="10" width="12" height="12" rx="2"/>'
+    parts = [(f'<rect class="s1" x="{label_w}" y="10" width="12" height="12" rx="2"/>'
              f'<text class="ink2" x="{label_w + 18}" y="21" font-size="12">{esc(names[0])}</text>'
              f'<rect class="s2" x="{label_w + 120}" y="10" width="12" height="12" rx="2"/>'
-             f'<text class="ink2" x="{label_w + 138}" y="21" font-size="12">{esc(names[1])}</text>']
+             f'<text class="ink2" x="{label_w + 138}" y="21" font-size="12">{esc(names[1])}</text>')]
     for k in range(5):
         x = label_w + plot_w * k / 4
         parts.append(f'<line class="grid" x1="{x:.1f}" y1="{top - 4}" x2="{x:.1f}" y2="{height - 22}" stroke-width="1"/>')
@@ -165,16 +164,16 @@ def multiples(key, title, subtitle, panels, note="") -> Chart:
     cols, pw, ph, gap = 2, (W - 30) / 2, 120, 26
     rows = (len(panels) + 1) // 2
     height = 34 + rows * (ph + gap)
-    parts = ['<line class="l0" x1="20" y1="16" x2="40" y2="16" stroke-width="2"/><text class="ink2" x="46" y="20" font-size="12">daily</text>'
-             '<line class="l1" x1="100" y1="16" x2="120" y2="16" stroke-width="2"/><text class="ink2" x="126" y="20" font-size="12">7-day rolling mean</text>']
+    parts = [('<line class="l0" x1="20" y1="16" x2="40" y2="16" stroke-width="2"/><text class="ink2" x="46" y="20" font-size="12">daily</text>'
+             '<line class="l1" x1="100" y1="16" x2="120" y2="16" stroke-width="2"/><text class="ink2" x="126" y="20" font-size="12">7-day rolling mean</text>')]
     for i, (name, daily, rolling) in enumerate(panels):
         cx = 10 + (i % cols) * (pw + 10)
         cy = 34 + (i // cols) * (ph + gap)
         vals = [v for _, v in daily] + [v for _, v in rolling if v is not None]
         vmax = max(vals, default=0) or 1
         n = max(len(daily) - 1, 1)
-        x = lambda k: cx + 8 + (pw - 16) * k / n
-        y = lambda v: cy + 22 + (ph - 40) * (1 - v / vmax)
+        x = lambda k, cx=cx, n=n: cx + 8 + (pw - 16) * k / n
+        y = lambda v, cy=cy, vmax=vmax: cy + 22 + (ph - 40) * (1 - v / vmax)
         last = daily[-1][1] if daily else 0
         parts.append(f'<text class="ink" x="{cx + 8}" y="{cy + 12}" font-size="12" font-weight="600">{esc(name)}</text>'
                      f'<text class="ink2" x="{cx + pw - 8}" y="{cy + 12}" font-size="11" text-anchor="end">max {m(vmax)} · last {m(last)}</text>'
@@ -234,15 +233,15 @@ def charts_for(s: dict, hist: list[dict]) -> list[Chart]:
     tot = s["totals"]["hermes_input"] or 1
     out.append(hbar("workflows", "1 · Where Hermes tokens went",
                     f"Every session counted once, under the workflow its root session started. Sums to {m(s['totals']['hermes_input'])}.",
-                    [(w["label"], w["input"], f"{w['label']}: {m(w['input'])} ({w['share']:.0%}); {m(w['direct'])} direct, "
-                      f"{m(w['children'])} in subagents; {w['sessions']} sessions, {w['calls']} calls") for w in s["workflows"]]))
+                    [(w["label"], w["input"], (f"{w['label']}: {m(w['input'])} ({w['share']:.0%}); {m(w['direct'])} direct, "
+                      f"{m(w['children'])} in subagents; {w['sessions']} sessions, {w['calls']} calls")) for w in s["workflows"]]))
     sch = s["scheduled"]
     jobs = [j for j in sch["jobs"] if j["tokens"]]
     out.append(hbar("scheduled", "2 · Scheduled jobs (Candybar), tokens each job reported",
                     f"{m(sch['candybar_tokens'])} reported by {len(jobs)} job(s) over {sum(j['runs'] for j in jobs)} runs = {sch['candybar_tokens'] / tot:.1%} of the Hermes total. "
                     f"{len(sch['unmetered'])} agentic job(s) ran but report no tokens.",
-                    [(j["name"], j["tokens"], f"{j['name']}: {m(j['tokens'])} over {j['runs']} runs ({j['token_runs']} spent tokens); "
-                      f"schedule {j['schedule']}") for j in jobs],
+                    [(j["name"], j["tokens"], (f"{j['name']}: {m(j['tokens'])} over {j['runs']} runs ({j['token_runs']} spent tokens); "
+                      f"schedule {j['schedule']}")) for j in jobs],
                     note="Overlaps the workflow chart: these runs are Hermes cron or oneshot sessions there. Hermes cron sessions by job: "
                          + ", ".join(f"{c['trigger']} ({c['profile']}) {m(c['input'])}" for c in sch["hermes_cron"][:6])))
     pm = s["pm"]
@@ -264,9 +263,9 @@ def charts_for(s: dict, hist: list[dict]) -> list[Chart]:
     tri = s["triage"]
     out.append(hbar("triage", "6 · Triage, per ticket", triage_stats(tri),
                     [(f"{t['ticket']}" + (f" [{t['size']}]" if t.get("size") else ""), t["input"],
-                      f"{t['ticket']} ({t['profile']}, {t.get('path') or 'bloodbank'} path): {m(t['input'])} inclusive, "
+                      (f"{t['ticket']} ({t['profile']}, {t.get('path') or 'bloodbank'} path): {m(t['input'])} inclusive, "
                       f"{m(t['direct'])} root, {m(t['children'])} in subagents; {t['roots']} triage session(s), {t['calls']} calls; "
-                      f"size {t.get('size', 'not observed')}") for t in tri["tickets"][:12]],
+                      f"size {t.get('size', 'not observed')}")) for t in tri["tickets"][:12]],
                     note=triage_note(tri)))
     disp = s["dispatch"]
     out.append(hbar("dispatch", "7 · Dispatch / implementation, per ticket",
@@ -312,8 +311,8 @@ def charts_for(s: dict, hist: list[dict]) -> list[Chart]:
                      for g in sigs[:12]], label_w=300,
                     note="Signature = the first 6 words of the root session's first message, ticket keys and numbers masked.")
         mail.public = hbar("unclassified", title, sub,
-                           [(f"#{g['id']} · {g['source']}", g["input"], f"signature #{g['id']} ({g['source']}): {m(g['input'])}, "
-                             f"{g['sessions']} session(s)") for g in sigs[:12]],
+                           [(f"#{g['id']} · {g['source']}", g["input"], (f"signature #{g['id']} ({g['source']}): {m(g['input'])}, "
+                             f"{g['sessions']} session(s)")) for g in sigs[:12]],
                            note="Signature text is in the email and the private snapshot, never on this public page.")
         out.append(mail)
     # trends
@@ -443,20 +442,20 @@ def synthesis(s: dict) -> dict:
 def method_notes(s: dict) -> list[str]:
     w = s["window"]
     cov = s["coverage"]
-    notes = [f"Day: {s['date']} 06:00 to {w['end'][:10]} 05:59:59 America/New_York ({w['start']} to {w['end']} UTC, {w['hours']}h; "
-             "one shared helper, delonet-daily-report report_window.py).",
+    notes = [(f"Day: {s['date']} 06:00 to {w['end'][:10]} 05:59:59 America/New_York ({w['start']} to {w['end']} UTC, {w['hours']}h; "
+             "one shared helper, delonet-daily-report report_window.py)."),
              "Method: " + s["basis"]["hermes"],
              f"Unit: {s['basis']['unit']}.",
              f"{s['spanning']['sessions']} sessions crossed a day boundary and contributed {m(s['spanning']['input'])} here by the even split.",
-             "Overlaps: the workflow chart is the only partition. PM, specialist, triage, scheduled, auxiliary, gateway and allowance "
-             "views are slices or other ledgers and are never summed with it. The PM total counts PM desks and director desks.",
+             ("Overlaps: the workflow chart is the only partition. PM, specialist, triage, scheduled, auxiliary, gateway and allowance "
+             "views are slices or other ledgers and are never summed with it. The PM total counts PM desks and director desks."),
              f"Revision {s['basis'].get('revision', 1)}" + (" (provisional: every morning's run rebuilds the 7 days before it, so "
                                                               "sessions still running can move this day until it turns final)"
                                                               if s["basis"].get("provisional") else " (final)") + ".",
-             f"Coverage: Hermes {'complete' if cov['hermes']['complete'] else 'PARTIAL ' + '; '.join(cov['hermes']['errors'][:3])}; "
+             (f"Coverage: Hermes {'complete' if cov['hermes']['complete'] else 'PARTIAL ' + '; '.join(cov['hermes']['errors'][:3])}; "
              f"Candybar {cov['candybar'].get('uncovered_jobs', 0)} busy row(s) without full history for this day; "
              f"gateway {'yes' if cov['gateway'].get('available') else 'no (' + str(cov['gateway'].get('reason')) + ')'}; "
-             f"allowance newest {cov['allowance'].get('newest') or 'none'}; ticket sizes: {cov.get('ticket_sizes')}.",
+             f"allowance newest {cov['allowance'].get('newest') or 'none'}; ticket sizes: {cov.get('ticket_sizes')}."),
              "No model ran to make this report (0 tokens)."]
     return notes
 

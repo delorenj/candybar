@@ -1,6 +1,5 @@
 """Advisory lint for LLM candybars: ungated passes and memory-receipt prompts. Never gates the doctor exit code."""
 import json
-from pathlib import Path
 
 from typer.testing import CliRunner
 

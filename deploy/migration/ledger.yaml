@@ -1295,7 +1295,7 @@ jobs:
     - migrated
     - hermes-agent
     - wave-7-17
-    schedule: 53 5 * * *
+    schedule: 53 5 * * 1
     timezone: America/New_York
     runner:
       kind: hermes
@@ -1357,7 +1357,7 @@ jobs:
     - migrated
     - hermes-agent
     - wave-7-17
-    schedule: 23 6 * * *
+    schedule: 23 6 * * 1
     timezone: America/New_York
     runner:
       kind: hermes
