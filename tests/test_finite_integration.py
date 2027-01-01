@@ -508,7 +508,12 @@ def test_deleted_command_is_suppressed_without_unknown_failure_or_spawn(finite_d
         try:
             async with session_scope(engine) as session:
                 row = await register(session, [future_minute()])
-                command = build_candybar_invoke(candybar_id=row.id, name=row.name, trigger="manual")
+            commands = [
+                build_candybar_invoke(candybar_id=row.id, name=row.name, trigger="manual"),
+                build_candybar_invoke(candybar_id=row.id, name=row.name, trigger="manual",
+                                      issued_at=datetime.now(UTC) - timedelta(days=2)),
+            ]
+            async with session_scope(engine) as session:
                 assert await delete_definition(session, row.id)
 
             async def by_key(key):
@@ -526,9 +531,10 @@ def test_deleted_command_is_suppressed_without_unknown_failure_or_spawn(finite_d
             publish, run = AsyncMock(), AsyncMock()
             executor = Executor(by_key=by_key, entrypoint=entrypoint, deleted=deleted,
                                 record=AsyncMock(), publish=publish, run=run)
-            message = AsyncMock(data=command.model_dump_json().encode())
-            await executor.handle_message(message)
-            message.ack.assert_awaited_once()
+            for command in commands:
+                message = AsyncMock(data=command.model_dump_json().encode())
+                await executor.handle_message(message)
+                message.ack.assert_awaited_once()
             publish.assert_not_awaited()
             run.assert_not_awaited()
         finally:

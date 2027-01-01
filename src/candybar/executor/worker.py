@@ -369,6 +369,15 @@ class Executor:
 
     async def _handle_claimed(self, envelope: CandybarInvokeCommand, key: str, msg: object) -> None:
         """Dedupe, then execute — with `key` claimed in-process."""
+        if self._deleted is not None:
+            try:
+                if await self._deleted(envelope.data.candybar_id):
+                    await msg.ack()  # type: ignore[attr-defined]
+                    return
+            except Exception:
+                log.exception("tombstone read failed for %s; requesting redelivery", key)
+                await msg.nak(delay=1)  # type: ignore[attr-defined]
+                return
         try:
             existing = await self._by_key(key)
         except Exception:

@@ -10,6 +10,48 @@ No board writes, main merge, deployment/restart, live registration or live DB
 mutation was performed. All PG/NATS writes were to explicitly created,
 disposable loopback containers/databases.
 
+## 2027-01-01 continuation — still blocked, not review-ready
+
+Merged fetched `origin/main` at `652efd2567e5351f9449265983a88bb896e146df`
+into this branch without conflicts (merge commit
+`a1f2c1a8fef1c3e8cb42ca1a2d6de616537ec911`). CAND-64's held
+`9acc14f1e55024a1b13bd31160ad403d3154fc18` evidence was read; its
+ownership, systemd association and failure-hook defects remain unresolved.
+
+Three initially hypothetical failures were reproduced using the scratch probe
+against private loopback PostgreSQL and JetStream (dynamic ports):
+
+- An accepted finite scheduled command can run after its occurrence's date and
+  after an edit to cron. The real executor was entered, one runner call and a
+  success row resulted. The test simulates elapsed time by moving the persisted
+  occurrence into the past. This remains **unfixed**. A repair must preserve
+  dispatch-time variant provenance under edit/claim serialization without
+  suppressing a legitimate later cron command at the same minute.
+- If JetStream persists an invoke but the PubAck is lost, `publish_invoke`
+  rolls back its reservation and delete succeeds despite queued work. The
+  probe reads the actual stored JetStream message before injecting the lost
+  response. This remains **unfixed**. Reservation durability must precede
+  uncertain publication and recovery must not strand known refusals or erase
+  a possibly accepted command.
+- An expired known-deleted command emitted a skipped fact. Executor tombstone
+  lookup now precedes dedupe/expiry and fails closed on lookup errors. The
+  disposable-PG actual-entrypoint test covers both fresh and expired deleted
+  commands; the original scratch probe now passes this case.
+
+Commands run in this continuation (ports were allocated to disposable containers):
+
+- `CAND51_DISPOSABLE_PG=1 DATABASE_URL=postgresql://postgres@127.0.0.1:33717/candybar_test NATS_URL=nats://127.0.0.1:33718 uv run pytest -q tests/test_finite_integration.py::test_deleted_command_is_suppressed_without_unknown_failure_or_spawn $TMPDIR/cand51_spec_probe.py --tb=short`: **2 passed, 2 failed**, the two failures above.
+- `CAND51_DISPOSABLE_PG=1 CANDYBAR_TEST_NATS=1 DATABASE_URL=postgresql://postgres@127.0.0.1:33717/candybar_test NATS_URL=nats://127.0.0.1:33718 heavy uv run pytest -q tests/test_finite_integration.py tests/test_finite_schemas.py tests/test_finite_schedules.py --tb=short`: **36 passed**, before the tombstone change.
+- `CANDYBAR_TEST_PG=1 CANDYBAR_TEST_NATS=1 DATABASE_URL=postgresql://postgres@127.0.0.1:33717/candybar_test NATS_URL=nats://127.0.0.1:33718 heavy uv run pytest -q tests/test_registry_integration.py tests/test_heartbeat_integration.py tests/test_schedule_stream_integration.py tests/test_manual_invoke_integration.py tests/test_executor_claim_integration.py --tb=short`: **25 passed, 1 skipped**, before the tombstone change.
+- `heavy uv run pytest -q --tb=short`: **3,145 passed, 142 skipped** in 239.72s; this ran concurrently with the tombstone edit and is not an exact-final-source gate. The two probe failures are outside the ordinary suite.
+- `uv run ruff check .`: **pass** on merged source including the tombstone change; upstream main has removed the earlier lint failures.
+- `git diff --check origin/main HEAD`: **fails**, existing extra blank line at EOF in `src/candybar/events/finite_contract.py`.
+
+This checkpoint is NOT ready for independent spec review. Resolve both above
+bugs with persistent real-entrypoint regressions, rerun exact-final full and
+integration gates, then obtain independent spec review followed by quality
+review. The live/release/Gruvato obligations below remain with the parent.
+
 ## Delivered source
 
 - A clock-free shared cron/dates strategy, strict local-minute/DST/duplicate/
