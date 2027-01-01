@@ -6,8 +6,8 @@ from pathlib import Path
 
 import typer_usage
 
-from candybar.cli.main import app
 from candybar.cli.doctor import DEFAULT_POLICY
+from candybar.cli.main import app
 
 
 def render_usage() -> str:

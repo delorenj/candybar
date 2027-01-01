@@ -86,6 +86,7 @@ FIELD_CHECKS: dict[str, Any] = {
     "enabled": lambda v: isinstance(v, bool),
     "archived": lambda v: isinstance(v, bool),
     "createdAt": _utc_iso,
+    "nextFire": lambda v: v is None or _utc_minute(v),
     "cost": lambda v: isinstance(v, dict) and v.get("tier") in COST_TIERS and "perDay" in v,
     "totalInvoked": lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 0,
     "totalSuccessful": lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 0,

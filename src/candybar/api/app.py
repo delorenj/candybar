@@ -13,8 +13,8 @@ Story 3.3 adds the per-invocation record read (AD-9: "the full per-invoke
 record ... stored in the `invocations` table, queryable via the API"):
 `GET /invocations/{id}` resolves an `invocation_id` exemplar to its stored
 row, and `GET /candybars/{id}/invocations?limit=N` lists a candybar's
-recorded invocations newest first. Rows exist only once terminal, so an
-in-flight invocation is a 404.
+recorded invocations newest first. A row exists from the moment a run is
+claimed: `result` and `finishedAt` are null until it ends.
 Story 5.1 completes definitions CRUD per holocene-view-contract.md:
 `GET /candybars` (bare array of the definition shape), `GET /candybars/{id}`
 (definition + `totalInvoked`/`totalSuccessful`), `POST /candybars` answering
@@ -31,7 +31,8 @@ rows resolved to their recorded invocation's result by idempotency key.
 Story 5.3 adds `GET /schedule/next`, the stream's poll fallback: the single
 `current` row (the same row `/schedule` marks current), read from the
 definitions and the future skips only, one `next_fire` per candybar; a 404
-when nothing will fire.
+when nothing will fire. CAND-56 puts that same lookup on every definition as
+`nextFire`, so a weekly or monthly candybar shows its date too.
 Story 5.4 adds `GET /schedule/stream` (AD-11): the SSE channel of live
 updates, served from the api role's `ScheduleStream` hub (`api/stream.py`),
 optionally scoped to a `from`/`to` window and resumable with `Last-Event-ID`.
@@ -101,7 +102,7 @@ from candybar.costs import (
     what_ifs,
     window_days,
 )
-from candybar.dispatcher.schedule import group_skips, widen_skip_window
+from candybar.dispatcher.schedule import SkipSet, group_skips, widen_skip_window
 from candybar.events.builders import (
     STEWARD_FACT_FOR_STATUS,
     build_candybar_created,
@@ -184,6 +185,7 @@ from .schedule import (
     fires_on_day,
     first_tick_after,
     is_fire_of,
+    next_fires,
     next_row,
     past_keys,
     skip_read_start,
@@ -492,10 +494,27 @@ def create_app(
             for dim, (yellow, red) in thresholds.items()
         }
 
+    async def future_skips(
+        session: Any, candybars: list[WindowCandybar], instant: datetime
+    ) -> dict[UUID, SkipSet]:
+        """Per-candybar skips at or after the next tick: never history."""
+        start, _ = widen_skip_window(first_tick_after(instant), None)
+        return group_skips(await list_skips(session, start), {c.id: c.tz for c in candybars})
+
+    async def next_fire_json(session: Any, rows: list[Any]) -> dict[UUID, str | None]:
+        """Each definition's `nextFire` (CAND-56): its first fire, skips honoured, or null."""
+        instant = clock()
+        candybars = [WindowCandybar.of(row) for row in rows]
+        skips = await future_skips(session, candybars, instant)
+        # One croniter lookup per candybar: off the event loop, like /schedule/next.
+        fires = await asyncio.to_thread(next_fires, candybars, now=instant, skips=skips)
+        return {candybar_id: utc_iso(fire) for candybar_id, fire in fires.items()}
+
     async def detail_json(session: Any, row: Any) -> dict[str, Any]:
-        """`candybar_detail_json` plus the candybar's cost (never null)."""
+        """`candybar_detail_json` plus the candybar's next fire and its cost (never null)."""
+        upcoming = await next_fire_json(session, [row])
         cost = await cost_json(row, await get_cost(session, row.id))
-        return {**candybar_detail_json(row), "cost": cost}
+        return {**candybar_detail_json(row), "nextFire": upcoming[row.id], "cost": cost}
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
@@ -583,9 +602,15 @@ def create_app(
                 409, "Candybar name already registered", f"name {manifest.name!r} is taken"
             )
 
+        # A candybar registered a moment ago has no skips and no runs yet.
+        upcoming = next_fires([WindowCandybar.of(row)], now=clock(), skips={})[row.id]
         return JSONResponse(
             status_code=201,
-            content={**candybar_detail_json(row), "cost": await cost_json(row, None)},
+            content={
+                **candybar_detail_json(row),
+                "nextFire": utc_iso(upcoming),
+                "cost": await cost_json(row, None),
+            },
         )
 
     @app.get("/candybars")
@@ -594,9 +619,10 @@ def create_app(
         async with session_factory() as session:
             rows = await list_candybars(session)
             costs = await list_costs(session)
+            upcoming = await next_fire_json(session, rows)
         aggregates = await asyncio.gather(*(cost_json(row, costs.get(row.id)) for row in rows))
         body = [
-            {**candybar_row_json(row), "cost": cost}
+            {**candybar_row_json(row), "nextFire": upcoming[row.id], "cost": cost}
             for row, cost in zip(rows, aggregates, strict=True)
         ]
         return JSONResponse(content=body)
@@ -1138,10 +1164,7 @@ def create_app(
         instant = clock()
         async with session_factory() as session:
             candybars = [WindowCandybar.of(row) for row in await list_candybars(session)]
-            skips = group_skips(
-                await list_skips(session, widen_skip_window(first_tick_after(instant), None)[0]),
-                {c.id: c.tz for c in candybars},
-            )
+            skips = await future_skips(session, candybars, instant)
         row = await asyncio.to_thread(next_row, candybars, now=instant, skips=skips)
         if row is None:
             return problem(

@@ -33,9 +33,9 @@ from croniter import croniter
 AGENT_CLIS = {"hermes", "flume", "claude", "codex", "kimi", "opencode", "gemini"}
 QUERY_FLAGS = ("--query-file", "--prompt-file", "-f")
 
-RECEIPT = re.compile(r"\b(pass receipts?|receipts?|empty pass(?:es)?|pass notes?|pass summary|pass log)\b", re.I)
-MEMORY = re.compile(r"\b(agent-[\w-]+ memory|memory|hindsight|hindsight_retain|retain)\b", re.I)
-NEGATED = re.compile(r"\b(never|do not|don't|must not|not a memory|no routine|stop|instead of|rather than)\b", re.I)
+RECEIPT = re.compile(r"\b(pass receipts?|receipts?|empty pass(?:es)?|pass notes?|pass summary|pass log)\b", re.IGNORECASE)
+MEMORY = re.compile(r"\b(agent-[\w-]+ memory|memory|hindsight|hindsight_retain|retain)\b", re.IGNORECASE)
+NEGATED = re.compile(r"\b(never|do not|don't|must not|not a memory|no routine|stop|instead of|rather than)\b", re.IGNORECASE)
 SENTENCES = re.compile(r"(?<=[.!?])\s+|\n+")
 
 

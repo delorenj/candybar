@@ -29,7 +29,13 @@ from fastapi.testclient import TestClient
 import candybar.api.app as app_module
 from candybar.api.app import create_app
 from candybar.events.parse import parse_envelope
-from candybar.registry import UPDATABLE_FIELDS, DuplicateNameError
+from candybar.registry import (
+    SKIP_OCCURRENCE,
+    SKIP_REST_OF_DAY,
+    UPDATABLE_FIELDS,
+    DuplicateNameError,
+    SkipEntry,
+)
 from contract_shapes import (
     EXTRA_SINGLE_FIELDS,
     FIELD_CHECKS,
@@ -45,7 +51,7 @@ PROBLEM = "application/problem+json"
 def test_contract_parse_found_the_documented_fields() -> None:
     assert LIST_KEYS == {
         "id", "name", "description", "tags", "schedule", "timezone", "noise", "enabled",
-        "archived", "createdAt", "cost",
+        "archived", "createdAt", "nextFire", "cost",
     }
     assert dict(LIST_FIELDS)["tags"] == "list" and dict(LIST_FIELDS)["noise"] == "bool"
     assert dict(LIST_FIELDS)["enabled"] == "bool"
@@ -114,13 +120,17 @@ class Rig:
         self.rows[row.id] = row
         return row
 
-    def client(self, *, raise_server_exceptions: bool = True) -> TestClient:
+    def client(
+        self, *, raise_server_exceptions: bool = True, now: datetime | None = None
+    ) -> TestClient:
         @asynccontextmanager
         async def session_factory() -> AsyncIterator[Any]:
             yield object()
 
         return TestClient(
-            create_app(session_factory=session_factory, sink=self.sink),
+            create_app(
+                session_factory=session_factory, sink=self.sink, **({"now": lambda: now} if now else {})
+            ),
             raise_server_exceptions=raise_server_exceptions,
         )
 
@@ -185,6 +195,76 @@ def test_list_returns_contract_shape_in_created_order(rig: Rig) -> None:
 def test_list_empty_registry_is_empty_array(rig: Rig) -> None:
     resp = rig.client().get("/candybars")
     assert resp.status_code == 200 and resp.json() == []
+
+
+# ---------------------------------------------------------------------------
+# nextFire (CAND-56): each candybar's own next fire, however far out.
+
+NOW = datetime(2026, 10, 28, 10, 12, 30, tzinfo=UTC)  # a Wednesday
+
+
+def _next_fires(rig: Rig, now: datetime = NOW) -> dict[str, str | None]:
+    body = rig.client(now=now).get("/candybars").json()
+    for item in body:
+        assert_contract_shape(item, LIST_KEYS)
+        single = rig.client(now=now).get(f"/candybars/{item['id']}").json()
+        assert single["nextFire"] == item["nextFire"]
+    return {item["name"]: item["nextFire"] for item in body}
+
+
+def test_next_fire_reaches_past_a_day_for_weekly_and_monthly(rig: Rig) -> None:
+    rig.add("often", schedule="*/5 * * * *")
+    rig.add("weekly", schedule="53 5 * * 1", timezone="America/New_York")
+    rig.add("monthly", schedule="0 9 3 * *")
+    rig.add("leap", schedule="0 0 29 2 *")
+    assert _next_fires(rig) == {
+        "often": "2026-10-28T10:15:00+00:00",
+        "weekly": "2026-11-02T10:53:00+00:00",  # 05:53 EST, after the clocks change
+        "monthly": "2026-11-03T09:00:00+00:00",
+        "leap": "2028-02-29T00:00:00+00:00",
+    }
+
+
+def test_next_fire_honors_skips(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    hourly = rig.add("hourly", schedule="0 * * * *")
+    daily = rig.add("daily", schedule="0 20 * * *", timezone="America/New_York")
+    rig.add("other", schedule="0 * * * *")
+    reads: list[tuple[Any, ...]] = []
+
+    async def list_skips(session: Any, *window: Any) -> list[SkipEntry]:
+        reads.append(window)
+        eleven = datetime(2026, 10, 28, 11, tzinfo=UTC)
+        return [
+            SkipEntry(uuid4(), hourly.id, SKIP_OCCURRENCE, eleven, None, None, T0),
+            SkipEntry(uuid4(), daily.id, SKIP_REST_OF_DAY, None, eleven.date(), None, T0),
+        ]
+
+    monkeypatch.setattr(app_module, "list_skips", list_skips)
+    assert _next_fires(rig) == {
+        "hourly": "2026-10-28T12:00:00+00:00",
+        "daily": "2026-10-30T00:00:00+00:00",  # the 28th in New York is skipped: the 29th, 20:00 EDT
+        "other": "2026-10-28T11:00:00+00:00",
+    }
+    # One read per request, from the next tick (a day wider for local dates), open-ended.
+    assert set(reads) == {(datetime(2026, 10, 27, 10, 13, tzinfo=UTC),)}
+
+
+def test_next_fire_is_null_when_it_never_fires_again(rig: Rig) -> None:
+    rig.add("off", enabled=False)
+    rig.add("gone", enabled=False, archived=True)
+    rig.add("no-such-date", schedule="0 0 30 2 *")
+    assert _next_fires(rig) == {"off": None, "gone": None, "no-such-date": None}
+
+
+def test_next_fire_follows_enabled_and_schedule_changes(rig: Rig) -> None:
+    row = rig.add("toggled", schedule="0 * * * *")
+    client = rig.client(now=NOW)
+    off = client.post(f"/candybars/{row.id}/enabled", json={"enabled": False}).json()
+    on = client.post(f"/candybars/{row.id}/enabled", json={"enabled": True}).json()
+    moved = client.patch(f"/candybars/{row.id}", json={"schedule": "0 9 3 * *"}).json()
+    assert [off["nextFire"], on["nextFire"], moved["nextFire"]] == [
+        None, "2026-10-28T11:00:00+00:00", "2026-11-03T09:00:00+00:00",
+    ]
 
 
 def test_get_one_adds_registry_counters(rig: Rig) -> None:

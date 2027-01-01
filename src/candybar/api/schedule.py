@@ -4,7 +4,8 @@
 `{candybarId, name, schedule, fireTime, state, lastResult?, skipped, noise}`
 for every fire of every registered candybar in the half-open UTC window
 `from <= fireTime < to`. `GET /schedule/next` (5.3) answers the one `current`
-row alone, with one `next_fire` lookup per candybar and no window walk. This
+row alone, with one `next_fire` lookup per candybar and no window walk, and a
+definition's `nextFire` (CAND-56) is that same lookup for its own candybar. This
 module is the pure computation, without a DB or a clock: the routes read the
 registry and the wall clock and pass them in, and 5.4 (stream payloads)
 reuses the same rows.
@@ -314,6 +315,19 @@ def next_fire_of(
         )
     except OverflowError:  # no fire before year 9999
         return None
+
+
+def next_fires(
+    candybars: Iterable[WindowCandybar], *, now: datetime, skips: Mapping[UUID, SkipSet]
+) -> dict[UUID, datetime | None]:
+    """Every candybar's own next fire: the `nextFire` of a definition (CAND-56).
+
+    The same rule as `current` (`next_fire_of` from the same `cut`), so the
+    earliest value here is always the `/schedule/next` row. `skips` must
+    cover `[cut, ∞)`.
+    """
+    cut = first_tick_after(now)
+    return {c.id: next_fire_of(c, cut, skips.get(c.id, NO_SKIPS)) for c in candybars}
 
 
 def global_next(

@@ -8,7 +8,8 @@ from typing import Annotated
 
 import typer
 
-from candybar import agent_pass_lint, scheduling_policy as policy
+from candybar import agent_pass_lint
+from candybar import scheduling_policy as policy
 
 DEFAULT_POLICY = Path(__file__).resolve().parents[3] / "deploy/scheduling-policy.json"
 

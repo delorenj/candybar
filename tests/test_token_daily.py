@@ -4,7 +4,7 @@ from __future__ import annotations
 import base64
 import functools
 import sqlite3
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
@@ -19,7 +19,7 @@ needs_window = pytest.mark.skipif(not HAS_WINDOW, reason="delonet-daily-report s
 
 
 def utc(*a) -> float:
-    return datetime(*a, tzinfo=timezone.utc).timestamp()
+    return datetime(*a, tzinfo=UTC).timestamp()
 
 
 # --- the shared report day -------------------------------------------------------------------------
@@ -38,8 +38,8 @@ def test_report_day_is_0600_to_0559_new_york_including_dst():
 
 @needs_window
 def test_latest_closed_day_turns_over_at_0600():
-    assert tc.latest_closed_day(datetime(2026, 12, 9, 10, 59, tzinfo=timezone.utc)) == date(2026, 12, 7)
-    assert tc.latest_closed_day(datetime(2026, 12, 9, 11, 0, tzinfo=timezone.utc)) == date(2026, 12, 8)
+    assert tc.latest_closed_day(datetime(2026, 12, 9, 10, 59, tzinfo=UTC)) == date(2026, 12, 7)
+    assert tc.latest_closed_day(datetime(2026, 12, 9, 11, 0, tzinfo=UTC)) == date(2026, 12, 8)
 
 
 def test_window_helper_fails_closed(monkeypatch, tmp_path):
@@ -305,7 +305,7 @@ def test_pm_total_counts_directors_and_heavy_pass_still_sees_them():
     acts = td.actions_for(snap, {"anomalies": []})
     heavy = {a["owner"] for a in acts if a["rule"] == "heavy-pass"}
     assert heavy == {"steve-jobs", "penny"}
-    un = [a for a in acts if a["rule"] == "unclassified"][0]
+    un = next(a for a in acts if a["rule"] == "unclassified")
     assert "Own game-scope" not in un["action"] and "Own game-scope" in un["action_private"]
 
 
@@ -416,7 +416,7 @@ def test_page_never_carries_signature_text(tmp_path):
     snap = {"unclassified": {"input": 30e6, "share": 0.2, "signatures": [
         {"workflow": "bloodbank-other", "source": "bloodbank", "signature": "Secret owner words here", "id": "abcd1234",
          "input": 30e6, "sessions": 2}]}}
-    mail = [c for c in tr.charts_for(_full_snap(snap), []) if c.key == "unclassified"][0]
+    mail = next(c for c in tr.charts_for(_full_snap(snap), []) if c.key == "unclassified")
     assert "Secret owner words" in mail.svg
     assert "Secret owner words" not in mail.for_page().svg and "abcd1234" in mail.for_page().svg
 
@@ -571,10 +571,10 @@ def test_triage_receipts_reader_skips_dry_runs_and_torn_lines(tmp_path):
 
 def test_allowance_walk_finds_quiet_pools_behind_a_busy_one(monkeypatch):
     """A busy pool fills whole pages; the quiet pools' last reports sit far behind it (the 12-08 report lost them)."""
-    at = datetime(2026, 12, 9, 11, tzinfo=timezone.utc)
+    at = datetime(2026, 12, 9, 11, tzinfo=UTC)
     events = []
     for i in range(2500):          # per-request headers from one Claude pool, newest first
-        t = datetime.fromtimestamp(at.timestamp() - 30 * i - 1, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        t = datetime.fromtimestamp(at.timestamp() - 30 * i - 1, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         events.append({"time": t, "data": {"account_id": "claude-intelliforia", "window": "weekly", "provider": "anthropic",
                                            "utilization_percent": 20, "observed_at": t, "source": "response_header"}})
     old = "2026-12-05T02:30:00Z"
@@ -615,6 +615,7 @@ def test_share_shift_down_is_said_as_a_drop():
     assert "intended change" in act[0]["action"]
 
 
+@needs_window
 def test_journal_window_comes_from_the_shared_helper_and_live_config(tmp_path, monkeypatch):
     import json as _json
     from datetime import date as _date

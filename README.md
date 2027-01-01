@@ -350,9 +350,12 @@ not the normal workflow. No global config is read by plain `sync` or `watch`.
 - Sync operations are serialized across editor hooks and native watchers, then
   read current files and API state; there is no second reconciliation logic.
 - One watcher per watched tree: `candybar watch` takes a non-blocking flock keyed on
-  the resolved tree (`$XDG_RUNTIME_DIR/candybar/watch-<key>.lock`); a second one
-  (another shell's entry hook) exits 0 quietly. The kernel drops the lock when the
-  holder dies.
+  the resolved tree (`$XDG_RUNTIME_DIR/candybar/watch-<key>.lock`). A second one
+  (another shell's entry hook) stands by without watching or calling the API and
+  takes over when the first exits. The kernel drops the lock when the holder dies.
+- A watcher lives as long as the shell that started it: it exits within a few
+  seconds of that shell going away, however it went. The entry hook names its shell
+  in `CANDYBAR_WATCH_LAUNCHER`; without it the parent process at start counts.
 - The migration ledger lock (`deploy/migration/`) is held by a watcher only around
   the single registry write of an actively migrated definition (never across
   registry reads or no-op passes); it waits up to 10s for a running `candybar
@@ -755,7 +758,10 @@ curl https://candybar.delo.sh/schedule/next
 This returns the single `current` row, the same row `/schedule` marks current
 in any window that contains it. Poll it when the stream is unavailable. It is
 cheap: it reads the definitions and the skips stored at or after the next
-tick, never the history, and does one `next_fire` lookup per candybar. A
+tick, never the history, and does one `next_fire` lookup per candybar. Each
+definition carries its own answer as `nextFire` (`GET /candybars` and every
+single-definition response): however far out it is, or null when the candybar
+never fires again. A
 skipped day costs one step, not one per fire. Budget: under 50 ms (in-memory)
 and under 100 ms (real Postgres) for 200 candybars. You get a 404 problem when
 nothing will fire: the registry is empty, or no schedule fires again.
@@ -1002,7 +1008,7 @@ commands and the by-hand rollback: [`deploy/migration/README.md`](deploy/migrati
 
 ```bash
 cd ~/code/33GOD/candybar
-uv run candybar doctor --repo .                  # repo gate: new .timer files fail, .service is fine
+uv run candybar doctor --repo .                  # repo gate: new .timer files and Cloudflare Worker crons fail, .service is fine
 uv run candybar doctor --repo . --live --json    # read-only host audit
 ```
 
@@ -1091,7 +1097,11 @@ additive. Daily CAND-63 facts use a separate request-time report-day attribution
 the shared identity boundary here is the explicit receipt/session identifiers,
 not a change to that daily calculation.
 
-`doctor` enforces the single-clock rule. The live audit reads the registry,
+`doctor` enforces the single-clock rule. `--repo` also reads every `wrangler.json`,
+`wrangler.jsonc` and `wrangler.toml` and fails on a non-empty `triggers.crons` (top
+level or `env.<name>`), naming the file, line and expression: a Cloudflare Worker cron
+is a clock outside Candybar. An empty list passes, because that is how a deploy
+removes a live trigger. The live audit reads the registry,
 every Hermes profile job store, user and system systemd timers, and user and
 `/etc` crontabs, and reports native recurring clocks that are not Candybars.
 Exit 0 passes, 1 means bypass clocks were found, and 2 means an inventory
@@ -1283,9 +1293,11 @@ Each record has `runtimeMs`, `memoryPeakBytes`, `cpuLoad`, `cpuSeconds`
 `costUsd` (null when not reported). It also has the
 identity, trigger and outcome fields: `id`, `candybarId`, `trigger`,
 `tickId`, `idempotencyKey`, `result`, `exitCode`, `errorMessage`,
-`stderrTail`, `startedAt` and `finishedAt`. A row is written only when the
-invocation finishes, so an invocation still running returns 404, as does an
-unknown id. An unknown candybar returns 404, and a malformed id or a `limit`
+`stderrTail`, `startedAt` and `finishedAt`. The row is written just before the
+process starts, so an invocation still running has `result` and `finishedAt`
+null, and `startedAt` is the start of the run that is executing now, also when
+the executor resumed a claim that an earlier one left behind. An unknown id or
+an unknown candybar returns 404, and a malformed id or a `limit`
 out of range returns 422, all as problem+json.
 
 ## Deploy (AD-15)

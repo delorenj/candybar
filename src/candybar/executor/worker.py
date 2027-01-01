@@ -9,16 +9,10 @@ re-executes: it republishes the deterministic terminal event rebuilt from the
 row and acks.
 
 A redelivered command whose key is claimed but unfinished means the executor
-lost the run: it was SIGKILLed or OOM-killed mid-run, or the terminal write
-failed. Such a run is finalized `fail` as abandoned and is NOT executed again,
-unless the candybar carries the `retry-on-abandon` tag. Then it re-runs, at
-most until the command's delivery count passes ABANDON_RETRY_MAX_DELIVERIES.
-
-A scheduled or misfire command for a candybar that has since been DISABLED
-(Story 7.5, AD-21: a migration rollback, perhaps while this executor was
-down and the commands queued) is not run: it is recorded as a
-`bloodbank.cron.candybar.skipped` fact with `reason=disabled` and acked, so
-a rolled-back job cannot fire on both schedulers. Manual runs still run.
+lost the run. A claim that never reached its process (`launch_state` pending)
+is resumed once, and its `started_at` becomes the resume time. Any other
+claim's outcome is unknown: the row stays unresolved, the command is asked
+for again later, and the job is never run a second time.
 
 A scheduled or misfire command for a candybar that has since been DISABLED
 (Story 7.5, AD-21: a migration rollback, perhaps while this executor was
@@ -42,8 +36,8 @@ Command staleness (AD-9 in bloodbank, DW-57): an invoke command whose
 envelope `time` is older than COMMAND_MAX_AGE (24 h, the window the
 BLOODBANK_COMMANDS stream used to enforce by itself) is never run, whatever
 its trigger: it is recorded `skipped(reason=expired)` and acked, so a stream
-that keeps commands for a week can never start a week-old job. A lost run
-of an expired command is recorded abandoned, never re-run.
+that keeps commands for a week can never start a week-old job. The check is
+for commands nobody has claimed yet.
 
 Terminal/invoked event ids are UUIDv5 of `<phase>:<invocation_id>`, so
 JetStream `Nats-Msg-Id` dedupe makes every republication safe. Every
