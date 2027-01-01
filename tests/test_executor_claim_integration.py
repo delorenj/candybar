@@ -17,7 +17,7 @@ import os
 import shutil
 import stat
 import subprocess
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -299,6 +299,53 @@ def test_opted_in_unknown_run_stays_unresolved_and_counts_once(tmp_path: Path, m
             row = await harness.by_key(cmd.idempotency_key)
             assert row.result is None
             assert await _counters(engine, cid) == (1, 0)
+        finally:
+            await _drop(engine, cid)
+            await engine.dispose()
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=60))
+
+
+def test_resumed_claim_counts_its_age_from_the_resume(tmp_path: Path, monkeypatch) -> None:
+    """CAND-57: a claim left pending an hour ago is a new run, not an overdue one."""
+    _ensure_schema()
+    monkeypatch.setenv("CANDYBAR_WORK_ROOT", str(tmp_path / "work"))
+    monkeypatch.setenv("CANDYBAR_CGROUP_ROOT", "")
+
+    async def scenario() -> None:
+        engine = create_registry_engine()
+        harness = Harness(engine)
+        cid = await _register(engine, _script(tmp_path, "ok.sh", "exit 0"))
+
+        def claim(key: str, started_at: datetime) -> InvocationClaim:
+            return InvocationClaim(
+                invocation_id=uuid4(), candybar_id=cid, trigger="manual", tick_id=None,
+                idempotency_key=key, started_at=started_at, project_captured=True,
+            )
+
+        seen: list[Any] = []
+
+        async def observing_run(**kwargs: Any):
+            seen.append(await harness.by_key(cmd.idempotency_key))
+            with pytest.raises(DuplicateInvocationError):
+                async with session_scope(engine) as session:
+                    await claim_invocation(
+                        session, claim(f"other-{uuid4()}", datetime.now(UTC)), blocking_since=resumed
+                    )
+            return await run_invocation(**kwargs)
+
+        monkeypatch.setattr(harness, "counting_run", observing_run)
+        try:
+            cmd = _command(cid)
+            assert await harness.claim(claim(cmd.idempotency_key, datetime.now(UTC) - timedelta(hours=1)))
+            resumed = datetime.now(UTC)
+            msg = Msg(cmd.model_dump_json().encode(), num_delivered=2)
+            await harness.executor().handle_message(msg)
+            assert msg.acked == 1 and len(seen) == 1
+            assert seen[0].result is None and seen[0].started_at >= resumed
+            row = await harness.by_key(cmd.idempotency_key)
+            assert row.result == "success" and row.started_at >= resumed
+            assert await _counters(engine, cid) == (1, 1)
         finally:
             await _drop(engine, cid)
             await engine.dispose()

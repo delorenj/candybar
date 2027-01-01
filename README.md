@@ -1204,9 +1204,11 @@ Each record has `runtimeMs`, `memoryPeakBytes`, `cpuLoad`, `cpuSeconds`
 `costUsd` (null when not reported). It also has the
 identity, trigger and outcome fields: `id`, `candybarId`, `trigger`,
 `tickId`, `idempotencyKey`, `result`, `exitCode`, `errorMessage`,
-`stderrTail`, `startedAt` and `finishedAt`. A row is written only when the
-invocation finishes, so an invocation still running returns 404, as does an
-unknown id. An unknown candybar returns 404, and a malformed id or a `limit`
+`stderrTail`, `startedAt` and `finishedAt`. The row is written just before the
+process starts, so an invocation still running has `result` and `finishedAt`
+null, and `startedAt` is the start of the run that is executing now, also when
+the executor resumed a claim that an earlier one left behind. An unknown id or
+an unknown candybar returns 404, and a malformed id or a `limit`
 out of range returns 422, all as problem+json.
 
 ## Deploy (AD-15)

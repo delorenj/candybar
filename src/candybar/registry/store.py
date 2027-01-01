@@ -728,12 +728,16 @@ async def invocation_admission(engine: AsyncEngine, key: str) -> AsyncIterator[b
 
 
 async def fence_invocation_spawn(session: AsyncSession, key: str) -> bool:
-    """Atomically fence pending publication before a single process may spawn."""
+    """Atomically fence pending publication before a single process may spawn.
+
+    `started_at` becomes this moment: a claim another executor left pending can
+    be resumed up to an ack wait later, and its age must count from this run.
+    """
     result = await session.execute(
         update(Invocation)
         .where(Invocation.idempotency_key == key, Invocation.result.is_(None),
                Invocation.launch_state == "pending")
-        .values(launch_state="started")
+        .values(launch_state="started", started_at=datetime.now(UTC))
     )
     return result.rowcount == 1
 

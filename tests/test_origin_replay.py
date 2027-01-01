@@ -39,6 +39,7 @@ class Store(ClaimingStore):
         if row.launch_state != "pending" or row.result is not None:
             return False
         row.launch_state = "started"
+        row.started_at = datetime.now(UTC)
         return True
 
     async def record(self, rec):
