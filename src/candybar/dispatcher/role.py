@@ -21,6 +21,7 @@ from ..events.vocabulary import TYPE_CANDYBAR_INVOKE, TYPE_CANDYBAR_SKIPPED
 from ..registry.finite import (
     publish_deletions,
     publish_invoke,
+    publish_pending_invokes,
     recover_finite,
     settle_occurrence,
 )
@@ -85,15 +86,19 @@ async def run_dispatcher(stop: asyncio.Event) -> None:
         sink = NatsEventSink(nc)
 
         async def schedules():
+            await publish_pending_invokes(lambda: session_scope(engine), sink.publish)
             async with session_scope(engine) as session:
                 await recover_finite(session, datetime.now(UTC))
             await publish_deletions(engine, sink.publish)
             async with session_scope(engine) as session:
                 return await list_schedules(session)
 
+        async def publish_command(event, finite):
+            await publish_invoke(lambda: session_scope(engine), sink.publish, event, finite=finite)
+
         async def publish(event):
             if event.type == TYPE_CANDYBAR_INVOKE:
-                await publish_invoke(lambda: session_scope(engine), sink.publish, event)
+                await publish_command(event, False)
                 return
             if event.type == TYPE_CANDYBAR_SKIPPED and event.data.tick_id:
                 fire = datetime.fromtimestamp(int(event.data.tick_id.removeprefix("tick:")) * 60, UTC)
@@ -107,6 +112,7 @@ async def run_dispatcher(stop: asyncio.Event) -> None:
             async with session_scope(engine) as session:
                 return await list_skips(session, start, end)
 
+        publish.publish_invoke = publish_command
         dispatcher = Dispatcher(
             schedules,
             publish,

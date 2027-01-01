@@ -321,6 +321,96 @@ def test_api_union_edits_delete_repeat_unknown_and_uuid_history(finite_db):
 
 
 @pytest.mark.skipif(os.environ.get("CANDYBAR_TEST_NATS") != "1", reason="disposable NATS required")
+def test_lost_puback_persists_guard_and_recovers_real_command(finite_db, monkeypatch):
+    import nats
+
+    from candybar.api.app import create_app
+    from candybar.bus import NatsEventSink
+    from candybar.registry.finite import publish_pending_invokes
+    from candybar.registry.models import PendingInvocation
+
+    engine = create_registry_engine(finite_db)
+    monkeypatch.setenv("CANDYBAR_CGROUP_ROOT", "")
+
+    async def scenario():
+        from unittest.mock import AsyncMock
+
+        from candybar.executor.worker import Executor
+        from candybar.registry.store import get_run_target, invocation_by_key
+
+        nc = await nats.connect(os.environ["NATS_URL"])
+        js = nc.jetstream()
+        await js.add_stream(name="CAND51_COMMANDS", subjects=["bloodbank.cmd.cron.candybar.invoke"])
+        sink = NatsEventSink(nc)
+        accepted = []
+
+        async def lost_ack(event):
+            await sink.publish(event)
+            accepted.append(event)
+            raise TimeoutError("broker accepted but response lost")
+
+        try:
+            async with session_scope(engine) as session:
+                row = await insert_candybar(session, CandybarManifest(
+                    name="lost-ack-real", schedule="* * * * *", entrypoint="/bin/true",
+                ))
+            app = create_app(session_factory=lambda: session_scope(engine),
+                             sink=type("Sink", (), {"publish": staticmethod(lost_ack)})())
+            invoke = next(route.endpoint for route in app.routes if route.path == "/candybars/{candybar_id}/invoke")
+            delete = next(route.endpoint for route in app.routes if route.path == "/candybars/{candybar_id}"
+                          and "DELETE" in route.methods)
+            response = await invoke(row.id)
+            assert response.status_code == 503
+            body = __import__("json").loads(response.body)
+            assert body["commandId"] == str(accepted[0].command_id)
+            assert body["idempotencyKey"] == accepted[0].idempotency_key
+            assert (await delete(row.id)).status_code == 409
+            stored = await js.get_last_msg("CAND51_COMMANDS", "bloodbank.cmd.cron.candybar.invoke")
+            assert stored.headers["Nats-Msg-Id"] == str(accepted[0].id)
+            async with session_scope(engine) as session:
+                pending = await session.get(PendingInvocation, accepted[0].idempotency_key)
+                assert pending is not None and pending.published_at is None
+            assert await publish_pending_invokes(lambda: session_scope(engine), sink.publish) == 1
+            assert (await js.stream_info("CAND51_COMMANDS")).state.messages == 1
+            assert await publish_pending_invokes(lambda: session_scope(engine), sink.publish) == 0
+
+            async def by_key(key):
+                async with session_scope(engine) as session:
+                    return await invocation_by_key(session, key)
+
+            async def entrypoint(identity):
+                async with session_scope(engine) as session:
+                    return await get_run_target(session, identity)
+
+            async def claim_run(run):
+                async with session_scope(engine) as session:
+                    await claim_invocation(session, run)
+                return True
+
+            async def record(run):
+                async with session_scope(engine) as session:
+                    await record_terminal_invocation(session, run)
+                return True
+
+            executor = Executor(by_key=by_key, entrypoint=entrypoint, claim=claim_run,
+                                record=record, publish=AsyncMock())
+            message = AsyncMock(data=stored.data)
+            await executor.handle_message(message)
+            message.ack.assert_awaited_once()
+            async with session_scope(engine) as session:
+                assert (await session.get(PendingInvocation, accepted[0].idempotency_key)).resolved_at is not None
+                history = await list_invocations(session, row.id, 20)
+                assert len(history) == 1 and history[0].result == "success"
+                assert await delete_definition(session, row.id)
+        finally:
+            await js.delete_stream("CAND51_COMMANDS")
+            await nc.close()
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.skipif(os.environ.get("CANDYBAR_TEST_NATS") != "1", reason="disposable NATS required")
 def test_committed_outbox_publishes_to_real_jetstream(finite_db):
     import nats
     from nats.js.errors import NotFoundError
@@ -587,3 +677,197 @@ def test_resume_and_operator_skips_settle_durably_before_next_tick(finite_db):
         asyncio.run(check())
     finally:
         asyncio.run(engine.dispose())
+
+
+@pytest.mark.skipif(os.environ.get("CANDYBAR_TEST_NATS") != "1", reason="disposable NATS required")
+def test_lost_puback_retry_after_receipt(finite_db, monkeypatch):
+    import nats
+
+    from candybar.api.app import create_app
+    from candybar.bus import NatsEventSink
+    from candybar.registry.finite import publish_pending_invokes
+    from candybar.registry.models import PendingInvocation
+
+    engine = create_registry_engine(finite_db)
+    monkeypatch.setenv("CANDYBAR_CGROUP_ROOT", "")
+
+    async def scenario():
+        from unittest.mock import AsyncMock
+
+        from candybar.executor.worker import Executor
+        from candybar.registry.store import get_run_target, invocation_by_key
+
+        nc = await nats.connect(os.environ["NATS_URL"])
+        js = nc.jetstream()
+        await js.add_stream(name="CAND51_COMMANDS", subjects=["bloodbank.cmd.cron.candybar.invoke"])
+        sink = NatsEventSink(nc)
+        accepted = []
+
+        async def lost_ack(event):
+            await sink.publish(event)
+            accepted.append(event)
+            raise TimeoutError("broker accepted but response lost")
+
+        try:
+            async with session_scope(engine) as session:
+                row = await insert_candybar(session, CandybarManifest(
+                    name="lost-ack-real", schedule="* * * * *", entrypoint="/bin/true",
+                ))
+            app = create_app(session_factory=lambda: session_scope(engine),
+                             sink=type("Sink", (), {"publish": staticmethod(lost_ack)})())
+            invoke = next(route.endpoint for route in app.routes if route.path == "/candybars/{candybar_id}/invoke")
+            delete = next(route.endpoint for route in app.routes if route.path == "/candybars/{candybar_id}"
+                          and "DELETE" in route.methods)
+            response = await invoke(row.id)
+            assert response.status_code == 503
+            body = __import__("json").loads(response.body)
+            assert body["commandId"] == str(accepted[0].command_id)
+            assert body["idempotencyKey"] == accepted[0].idempotency_key
+            assert (await delete(row.id)).status_code == 409
+            stored = await js.get_last_msg("CAND51_COMMANDS", "bloodbank.cmd.cron.candybar.invoke")
+            assert stored.headers["Nats-Msg-Id"] == str(accepted[0].id)
+            async with session_scope(engine) as session:
+                pending = await session.get(PendingInvocation, accepted[0].idempotency_key)
+                assert pending is not None and pending.published_at is None
+            assert await publish_pending_invokes(lambda: session_scope(engine), sink.publish) == 1
+            assert (await js.stream_info("CAND51_COMMANDS")).state.messages == 1
+            assert await publish_pending_invokes(lambda: session_scope(engine), sink.publish) == 0
+
+            async def by_key(key):
+                async with session_scope(engine) as session:
+                    return await invocation_by_key(session, key)
+
+            async def entrypoint(identity):
+                async with session_scope(engine) as session:
+                    return await get_run_target(session, identity)
+
+            async def claim_run(run):
+                async with session_scope(engine) as session:
+                    await claim_invocation(session, run)
+                return True
+
+            async def record(run):
+                async with session_scope(engine) as session:
+                    await record_terminal_invocation(session, run)
+                return True
+
+            executor = Executor(by_key=by_key, entrypoint=entrypoint, claim=claim_run,
+                                record=record, publish=AsyncMock())
+            message = AsyncMock(data=stored.data)
+            await executor.handle_message(message)
+            message.ack.assert_awaited_once()
+            async with session_scope(engine) as session:
+                assert (await session.get(PendingInvocation, accepted[0].idempotency_key)).resolved_at is not None
+                history = await list_invocations(session, row.id, 20)
+                assert len(history) == 1 and history[0].result == "success"
+                assert await delete_definition(session, row.id)
+        finally:
+            await js.delete_stream("CAND51_COMMANDS")
+            await nc.close()
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.skipif(os.environ.get("CANDYBAR_TEST_NATS") != "1", reason="disposable NATS required")
+def test_finite_variant_provenance_and_cron_manual_controls(finite_db, monkeypatch):
+    import nats
+    from sqlalchemy import update
+
+    from candybar.bus import NatsEventSink
+    from candybar.events.builders import build_candybar_invoke
+    from candybar.executor.worker import Executor
+    from candybar.registry.finite import pending_is_finite, publish_invoke
+    from candybar.registry.models import CandybarOccurrence, PendingInvocation
+    from candybar.registry.store import get_run_target, invocation_by_key
+
+    monkeypatch.setenv("CANDYBAR_CGROUP_ROOT", "")
+
+    async def scenario():
+        from unittest.mock import AsyncMock
+
+        engine = create_registry_engine(finite_db)
+        nc = await nats.connect(os.environ["NATS_URL"])
+        js = nc.jetstream()
+        await js.add_stream(name="CAND51_VARIANTS", subjects=["bloodbank.cmd.cron.candybar.invoke"])
+        sink = NatsEventSink(nc)
+        factory = lambda: session_scope(engine)
+        now = datetime.now(UTC).replace(second=0, microsecond=0)
+        old = now - timedelta(minutes=1)
+        try:
+            async with session_scope(engine) as session:
+                late = await register(session, [future_minute()], name="late-finite")
+                current = await register(session, [future_minute()], name="current-finite")
+                cron = await insert_candybar(session, CandybarManifest(
+                    name="cron-control", schedule="* * * * *", entrypoint="/bin/true",
+                ))
+                for row, fire in ((late, old), (current, now)):
+                    await session.execute(update(CandybarOccurrence).where(
+                        CandybarOccurrence.candybar_id == row.id,
+                    ).values(fire_time=fire))
+                    row.dates = [fire.replace(tzinfo=None).isoformat(timespec="minutes")]
+            commands = [
+                build_candybar_invoke(candybar_id=row.id, name=row.name, trigger="scheduled",
+                                      tick_id=f"tick:{int(fire.timestamp()) // 60}")
+                for row, fire in ((late, old), (current, now), (cron, old))
+            ]
+            commands.append(build_candybar_invoke(candybar_id=cron.id, name=cron.name, trigger="manual"))
+            for command in commands:
+                assert await publish_invoke(factory, sink.publish, command)
+            async with session_scope(engine) as session:
+                active = await lock_definition(session, late.id)
+                await update_candybar(session, active, {"schedule": "* * * * *"})
+                assert await pending_is_finite(session, commands[0].idempotency_key) is True
+                assert await pending_is_finite(session, commands[2].idempotency_key) is False
+
+            async def by_key(key):
+                async with session_scope(engine) as session:
+                    return await invocation_by_key(session, key)
+
+            async def entrypoint(identity):
+                async with session_scope(engine) as session:
+                    return await get_run_target(session, identity)
+
+            async def claim_run(run):
+                async with session_scope(engine) as session:
+                    await claim_invocation(session, run)
+                return True
+
+            async def record(run):
+                async with session_scope(engine) as session:
+                    await record_terminal_invocation(session, run)
+                return True
+
+            async def settle_skip(identity, fire, reason, key):
+                async with session_scope(engine) as session:
+                    row = await lock_definition(session, identity)
+                    finite = await pending_is_finite(session, key)
+                    if row and row.enabled and fire and finite:
+                        await settle_occurrence(session, identity, fire, reason)
+                    await release_invoke(session, identity, key, locked=True)
+
+            facts = AsyncMock()
+            executor = Executor(by_key=by_key, entrypoint=entrypoint, claim=claim_run,
+                                record=record, publish=facts, settle_skip=settle_skip)
+            subscription = await js.pull_subscribe("bloodbank.cmd.cron.candybar.invoke", stream="CAND51_VARIANTS")
+            messages = await subscription.fetch(4, timeout=5)
+            for message in messages:
+                await executor.handle_message(message)
+            replay = AsyncMock(data=commands[0].model_dump_json().encode())
+            await executor.handle_message(replay)
+            replay.ack.assert_awaited_once()
+            async with session_scope(engine) as session:
+                assert not await list_invocations(session, late.id, 20)
+                assert (await occurrences(session, late.id))[0].disposition == "finite_unavailable"
+                assert len(await list_invocations(session, current.id, 20)) == 1
+                assert len(await list_invocations(session, cron.id, 20)) == 2
+                assert (await occurrences(session, current.id))[0].disposition == "success"
+                assert not list(await session.scalars(select(PendingInvocation).where(
+                    PendingInvocation.resolved_at.is_(None),
+                )))
+        finally:
+            await js.delete_stream("CAND51_VARIANTS")
+            await nc.close()
+            await engine.dispose()
+
+    asyncio.run(scenario())

@@ -28,6 +28,7 @@ from ..dispatcher.schedule import SkipSet, group_skips, widen_skip_window
 from ..registry.finite import (
     known_deleted,
     lock_definition,
+    pending_is_finite,
     release_invoke,
     settle_occurrence,
 )
@@ -195,9 +196,12 @@ async def _run_executor(stop: asyncio.Event) -> None:
         async def settle_skip(candybar_id, fire, reason, key):
             async with session_scope(engine) as session:
                 row = await lock_definition(session, candybar_id)
-                await release_invoke(session, candybar_id, key, locked=True)
-                if row is not None and row.enabled and fire is not None and reason != "disabled":
+                finite = await pending_is_finite(session, key)
+                if row is not None and row.enabled and fire is not None and reason != "disabled" and (
+                    finite is True or (finite is None and row.dates is not None)
+                ):
                     await settle_occurrence(session, candybar_id, fire, reason)
+                await release_invoke(session, candybar_id, key, locked=True)
 
         executor = Executor(
             deleted=deleted, settle_skip=settle_skip,

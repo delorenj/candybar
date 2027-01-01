@@ -153,4 +153,3 @@ def assert_cron_invariants(envelope: dict) -> None:
         if minute in seen:
             refuse("data.dates contains duplicate/equivalent local minutes")
         seen.add(minute)
-

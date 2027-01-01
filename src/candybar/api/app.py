@@ -1076,7 +1076,10 @@ def create_app(
             return problem(
                 503,
                 "Event bus unavailable",
-                "the bus did not confirm the invoke command; it may still run",
+                "the bus did not confirm the invoke command; it may still run. "
+                "Do not blindly retry; the persisted command will be retried by the dispatcher",
+                commandId=str(command.command_id), invocationId=str(command.data.invocation_id),
+                idempotencyKey=command.idempotency_key,
             )
 
         log.info(

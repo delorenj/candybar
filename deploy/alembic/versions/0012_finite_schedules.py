@@ -68,6 +68,10 @@ def upgrade() -> None:
         sa.Column("idempotency_key", sa.Text(), primary_key=True),
         sa.Column("candybar_id", sa.Uuid(), sa.ForeignKey("candybar_records.id"), nullable=False),
         sa.Column("fire_time", sa.DateTime(timezone=True)),
+        sa.Column("finite", sa.Boolean(), nullable=False, server_default=sa.false()),
+        sa.Column("envelope", JSONB, nullable=True),
+        sa.Column("published_at", sa.DateTime(timezone=True)),
+        sa.Column("resolved_at", sa.DateTime(timezone=True)),
     )
     op.create_table(
         "candybar_deletion_outbox",

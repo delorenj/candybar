@@ -39,6 +39,7 @@ from ..schedules import ScheduleStrategy
 from ..text import scrub_optional
 from ..timezones import DEFAULT_TIMEZONE, resolve_timezone
 from .finite import (
+    FiniteClaimRefused,
     claim_occurrence,
     lock_definition,
     release_invoke,
@@ -57,6 +58,7 @@ from .models import (
     CandybarRecord,
     DispatchCursor,
     Invocation,
+    PendingInvocation,
     Skip,
     StewardTask,
 )
@@ -719,7 +721,11 @@ async def claim_invocation(
     row = await lock_definition(session, claim.candybar_id)
     if row is None:
         raise UnknownCandybarError(str(claim.candybar_id))
-    if row.dates is not None and claim.trigger != "manual":
+    pending = await session.get(PendingInvocation, claim.idempotency_key)
+    if pending is not None and pending.resolved_at is not None:
+        raise FiniteClaimRefused("invocation reservation was already resolved")
+    finite = pending.finite if pending is not None else row.dates is not None
+    if finite and claim.trigger != "manual":
         if claim.tick_id is None:
             raise ValueError("finite scheduled claim requires tick_id")
         fire = datetime.fromtimestamp(int(claim.tick_id.removeprefix("tick:")) * 60, UTC)
@@ -823,8 +829,12 @@ async def record_terminal_invocation(session: AsyncSession, record: TerminalInvo
     await lock_definition(session, record.candybar_id)
     if record.trigger != "manual" and record.tick_id is not None:
         fire = datetime.fromtimestamp(int(record.tick_id.removeprefix("tick:")) * 60, UTC)
-        await settle_occurrence(session, record.candybar_id, fire, record.result,
-                                invocation_id=record.invocation_id, now=now)
+        from .models import CandybarOccurrence
+
+        occurrence = await session.get(CandybarOccurrence, (record.candybar_id, fire))
+        if occurrence is not None and occurrence.invocation_id == record.invocation_id:
+            await settle_occurrence(session, record.candybar_id, fire, record.result,
+                                    invocation_id=record.invocation_id, now=now)
     error_message = scrub_optional(record.error_message)
     stderr_tail = scrub_optional(record.stderr_tail)
     successful = 1 if record.result == "success" else 0

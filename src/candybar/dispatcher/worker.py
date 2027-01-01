@@ -248,7 +248,9 @@ class Dispatcher:
         *,
         catch_up_window: timedelta = CATCH_UP_WINDOW,
         skips: Callable[[datetime, datetime], Awaitable[list[SkipEntry]]] | None = None,
+        publish_invoke: Callable[[CandybarInvokeCommand, bool], Awaitable[None]] | None = None,
     ) -> None:
+        self._publish_invoke = publish_invoke or getattr(publish, "publish_invoke", None)
         self._schedules = schedules
         self._publish = publish
         self._cursor = cursor
@@ -309,7 +311,11 @@ class Dispatcher:
                     await self._publish(operator_skipped_for(entry, minute, reason, tick))
                     log.info("skipped %s at %s (%s)", entry.name, tick.data.tick_id, reason)
                     continue
-                await self._publish(command_for(entry, tick))
+                command = command_for(entry, tick)
+                if self._publish_invoke is None:
+                    await self._publish(command)
+                else:
+                    await self._publish_invoke(command, entry.dates is not None)
                 count += 1
         if self._cursor is not None and (last is None or minute > last):
             await self._cursor.advance(minute)
@@ -344,7 +350,11 @@ class Dispatcher:
                 else:
                     await self._publish(operator_skipped_for(plan.entry, fire, reason, tick))
             if plan.latest is not None:
-                await self._publish(misfire_command_for(plan.entry, plan.latest, tick))
+                command = misfire_command_for(plan.entry, plan.latest, tick)
+                if self._publish_invoke is None:
+                    await self._publish(command)
+                else:
+                    await self._publish_invoke(command, False)
         log.info(
             "tick %s closed gap after %s: %d misfire run(s), %d coalesced and %d "
             "operator-skipped fire(s) recorded",

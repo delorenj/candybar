@@ -1,5 +1,40 @@
 # CAND-51 implementation checkpoint — explicitly unfinished acceptance
 
+## 2027-01-01 durable reservation continuation (source candidate)
+
+The branch now commits invocation reservations and original envelopes before
+broker publication, retains an unresolved guard on unknown PubAck, retries the
+same envelope on the existing dispatcher tick, and records schedule provenance
+for admission after variant edits. Resolved reservations are retained to fence
+stale redelivery; this does not repair the separate held CAND-64 ownership
+races. The manual invoke 503 reports command/invocation IDs and warns that a
+blind retry can launch a second invocation. The finite contract EOF whitespace
+was corrected. Independent spec review and then independent quality review are
+still mandatory, before any release or live canary.
+
+Disposable PG/NATS `tests/test_finite_integration.py`, `test_finite_schemas.py`
+and `test_finite_schedules.py`: **39 passed**, including lost PubAck after an
+actual JetStream publish, 409 delete guard, stable-ID retry, finite-to-cron
+late refusal and replay, plus finite/cron/manual execution controls. These
+exercise API route endpoint and executor worker with real PG/NATS, not the
+complete long-running daemon. The earlier probe reproduced both defects.
+
+A full suite attempt after the initial implementation reported **3139 passed,
+145 skipped, 6 failed**: two test doubles did not account for the reservation
+lookup, one dispatcher role double rejected the new callback, and three
+unrelated context-sync tests rejected this profile's mandatory scratch path
+because it contains an excluded `cache` component. The two doubles and role
+wiring were subsequently fixed. A subsequent serial full-suite run returned
+**3142 passed, 145 skipped, 3 failed**: only the three unrelated context-sync
+scratch-path failures remain. They are not hidden or claimed green. A repeated
+legacy integration run on
+an already-used disposable database failed its intentional history-preserving
+migration downgrade; a fresh dedicated disposable database rerun passed
+**25 passed, 1 skipped**. Never weaken the downgrade guard.
+
+All release operations, live canaries, Gruvato retirement, and independent
+reviews remain outside this worker's delivery.
+
 Date: 2027-01-01. Branch: `cand-51-finite-delete`.
 Base: `14fe06ff85c6a83d5c2339fdb5c07bf0c327da18`.
 

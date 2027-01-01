@@ -13,7 +13,7 @@ from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -143,19 +143,19 @@ async def active_work(session: AsyncSession, candybar_id: UUID) -> bool:
         StewardTask.candybar_id == candybar_id, StewardTask.status.in_(("queued", "running")),
     ).limit(1))
     pending = await session.scalar(select(PendingInvocation.idempotency_key).where(
-        PendingInvocation.candybar_id == candybar_id,
+        PendingInvocation.candybar_id == candybar_id, PendingInvocation.resolved_at.is_(None),
     ).limit(1))
     return invocation is not None or task is not None or pending is not None
 
 
-async def reserve_invoke(session: AsyncSession, command: Any) -> bool:
-    """Fence publication against deletion; caller holds this transaction through PubAck.
+async def reserve_invoke(session: AsyncSession, command: Any, *, finite: bool | None = None) -> bool:
+    """Persist the command and its schedule provenance under the identity lock.
 
-    Reservation is written AFTER successful publication by the caller, under
-    the same identity lock, so a bus refusal never commits a phantom queue.
-    A replay of a terminal invocation must not recreate an active reservation.
+    The caller commits before publication. An existing reservation keeps its
+    original provenance and envelope on retry, even after a definition edit.
     """
-    if await lock_definition(session, command.data.candybar_id) is None:
+    row = await lock_definition(session, command.data.candybar_id)
+    if row is None:
         return False
     existing = await session.scalar(select(Invocation.id).where(
         Invocation.idempotency_key == command.idempotency_key,
@@ -166,14 +166,23 @@ async def reserve_invoke(session: AsyncSession, command: Any) -> bool:
     fire = datetime.fromtimestamp(int(tick.removeprefix("tick:")) * 60, UTC) if tick else None
     await session.execute(pg_insert(PendingInvocation).values(
         idempotency_key=command.idempotency_key, candybar_id=command.data.candybar_id, fire_time=fire,
+        finite=fire is not None and (row.dates is not None if finite is None else finite),
+        envelope=command.model_dump(mode="json"),
     ).on_conflict_do_nothing())
     return True
+
+
+async def pending_is_finite(session: AsyncSession, key: str) -> bool | None:
+    pending = await session.get(PendingInvocation, key)
+    return pending.finite if pending is not None else None
 
 
 async def release_invoke(session: AsyncSession, candybar_id: UUID, key: str, *, locked: bool = False) -> None:
     if not locked:
         await lock_definition(session, candybar_id)
-    await session.execute(delete(PendingInvocation).where(PendingInvocation.idempotency_key == key))
+    pending = await session.get(PendingInvocation, key)
+    if pending is not None and pending.resolved_at is None:
+        pending.resolved_at = datetime.now(UTC)
 
 
 async def delete_definition(
@@ -255,10 +264,6 @@ async def settle_elapsed(
         ):
             occurrence.disposition = "missed"
             occurrence.settled_at = now
-            await session.execute(delete(PendingInvocation).where(
-                PendingInvocation.candybar_id == row.id,
-                PendingInvocation.fire_time == occurrence.fire_time,
-            ))
 
 
 async def publish_deletions(engine: Any, publish: Any, *, limit: int = 100) -> int:
@@ -281,11 +286,37 @@ async def publish_deletions(engine: Any, publish: Any, *, limit: int = 100) -> i
     return count
 
 
-async def publish_invoke(factory, publish, command) -> bool:
-    """Serialize command acceptance with delete without changing the bus payload."""
+async def _publish_reserved(factory, publish, key: str) -> None:
+    # Keep the identity lock while publishing and marking. A lost PubAck or
+    # commit leaves the durable envelope eligible for a stable-ID retry.
     async with factory() as session:
-        if await lock_definition(session, command.data.candybar_id) is None:
+        initial = await session.get(PendingInvocation, key)
+        if initial is None:
+            return
+        await lock_definition(session, initial.candybar_id)
+        pending = await session.get(PendingInvocation, key, populate_existing=True)
+        if pending is None or pending.resolved_at is not None or pending.published_at is not None or pending.envelope is None:
+            return
+        await publish(parse_envelope(pending.envelope))
+        pending.published_at = datetime.now(UTC)
+
+
+async def publish_invoke(factory, publish, command, *, finite: bool | None = None) -> bool:
+    """Commit reservation before sending; ambiguous failures retain the guard."""
+    async with factory() as session:
+        if not await reserve_invoke(session, command, finite=finite):
             return False
-        await publish(command)
-        await reserve_invoke(session, command)
+    await _publish_reserved(factory, publish, command.idempotency_key)
     return True
+
+
+async def publish_pending_invokes(factory, publish, *, limit: int = 100) -> int:
+    """Retry uncertain publications on the existing dispatcher tick path."""
+    async with factory() as session:
+        keys = list(await session.scalars(select(PendingInvocation.idempotency_key).where(
+            PendingInvocation.published_at.is_(None), PendingInvocation.resolved_at.is_(None),
+            PendingInvocation.envelope.is_not(None),
+        ).order_by(PendingInvocation.idempotency_key).limit(limit)))
+    for key in keys:
+        await _publish_reserved(factory, publish, key)
+    return len(keys)
