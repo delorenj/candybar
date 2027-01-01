@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
 
 from candybar.registry import (
     CandybarManifest,
@@ -46,10 +47,18 @@ def _sync_url() -> str:
 
 @pytest.fixture()
 def migrated_db():
-    """Upgrade to head, yield the DSN, downgrade to base afterwards."""
+    """Upgrade to head, yield the DSN, downgrade to base afterwards.
+
+    Suites that ran before on the same database may have left invocations whose
+    candybar they deleted. The registry keeps those on purpose, and migration 0011
+    refuses to downgrade over them, so they go first. That is only right on a
+    throwaway database, hence the name check.
+    """
     from alembic import command
     from alembic.config import Config
 
+    database = make_url(_dsn()).database or ""
+    assert database.endswith("_test"), f"refusing to reset {database!r}: not a *_test database"
     cfg = Config(str(ALEMBC_INI))
     cfg.set_main_option("sqlalchemy.url", _sync_url())
     cfg.set_main_option("script_location", str(REPO_ROOT / "deploy" / "alembic"))
@@ -57,6 +66,13 @@ def migrated_db():
     try:
         yield _dsn()
     finally:
+        with create_engine(_sync_url()).begin() as conn:
+            conn.execute(
+                text(
+                    "DELETE FROM invocations i WHERE NOT EXISTS "
+                    "(SELECT 1 FROM candybars c WHERE c.id = i.candybar_id)"
+                )
+            )
         command.downgrade(cfg, "base")
 
 

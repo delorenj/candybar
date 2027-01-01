@@ -279,7 +279,7 @@ class Executor:
         timezone, and the candybar's SkipSet over a window); without them a
         stale scheduled command runs as-is (pre-7.11 behaviour).
         `command_max_age` is the staleness bound (AD-9); `now` the clock it
-        is judged against."""
+        and the backlog check are judged against."""
         self._admission = admission
         self._origin = origin
         self._origin_timeout = origin_timeout
@@ -823,7 +823,7 @@ class Executor:
         fire = _tick_fire(envelope.data.tick_id)
         if fire is None:
             return None
-        now = datetime.now(UTC)
+        now = self._now()
         # A delayed command must not steal the overlap slot from the current
         # minute's fire. The live drill found this exact case: the 17:40
         # command was fetched at 17:41:00 (only 60s old, below the 2m stale
