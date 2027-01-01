@@ -57,6 +57,7 @@ from candybar.registry import (
 )
 from candybar.registry.models import Candybar
 from candybar.registry.store import TerminalInvocation, list_schedules
+from test_dispatch_fault_injection_integration import accept_historical_fires
 from test_executor_integration import _ensure_schema
 from test_sdk_rust import HELLO_DIR, build_hello, build_outcomes_probe
 
@@ -72,6 +73,7 @@ def test_rust_sdk_candybar_fires_on_schedule_end_to_end(tmp_path: Path, monkeypa
     probe_bin = build_outcomes_probe()
 
     async def scenario() -> None:
+        accept_historical_fires(monkeypatch)
         monkeypatch.setenv("CANDYBAR_WORK_ROOT", str(tmp_path / "work"))
         monkeypatch.setenv("CANDYBAR_CGROUP_ROOT", "")  # no cgroup delegation in CI
         monkeypatch.setenv("CANDYBAR_EXAMPLE_MODE", "panic")  # read by the probe only

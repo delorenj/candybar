@@ -67,6 +67,8 @@ from test_dispatch_fault_injection_integration import (
     _refuse_live_bus,
     _reset_streams,
     _until,
+    accept_historical_fires,
+    one_command_at_a_time,
 )
 from test_executor_integration import _ensure_schema, _make_script
 from test_misfire_integration import _skipped_events
@@ -124,6 +126,8 @@ def test_skip_operations_api_suppresses_and_streams_live(tmp_path: Path, monkeyp
     monkeypatch.setenv("CANDYBAR_CGROUP_ROOT", "")
     monkeypatch.setattr(dispatcher_role, "ACK_WAIT_SECONDS", DISPATCHER_ACK_WAIT)
     monkeypatch.setattr(executor_role, "ACK_WAIT_SECONDS", EXECUTOR_ACK_WAIT)
+    accept_historical_fires(monkeypatch)
+    one_command_at_a_time(monkeypatch)
 
     suffix = uuid4().hex[:8]
     keys = ("skipped", "day_skipped", "neighbour")

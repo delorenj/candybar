@@ -50,6 +50,7 @@ from candybar.registry import (
 )
 from candybar.registry.models import Candybar
 from candybar.registry.store import TerminalInvocation, list_schedules
+from test_dispatch_fault_injection_integration import accept_historical_fires
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("CANDYBAR_TEST_NATS") != "1"
@@ -81,6 +82,7 @@ def _ensure_schema() -> None:
 
 def test_node_sdk_candybar_fires_on_schedule_end_to_end(tmp_path: Path, monkeypatch) -> None:
     _ensure_schema()
+    accept_historical_fires(monkeypatch)
     monkeypatch.setenv("CANDYBAR_WORK_ROOT", str(tmp_path / "work"))
     monkeypatch.setenv("CANDYBAR_CGROUP_ROOT", "")
     monkeypatch.setenv("HELLO_NODE_TOKENS", "321")

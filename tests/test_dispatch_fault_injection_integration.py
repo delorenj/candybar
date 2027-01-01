@@ -61,6 +61,7 @@ from candybar.events.envelope import (
 )
 from candybar.events.vocabulary import TICK_NAMESPACE
 from candybar.executor import role as executor_role
+from candybar.executor.worker import Executor
 from candybar.heartbeat import NatsTickSink
 from candybar.registry import (
     CandybarManifest,
@@ -99,6 +100,33 @@ ENV_LOG_SCRIPT = """#!/bin/sh
 printf '%s|%s|%s\\n' "$CANDYBAR_TRIGGER" "$CANDYBAR_TICK_ID" "$CANDYBAR_INVOCATION_ID" >> {log}
 exit 0
 """
+
+
+def accept_historical_fires(monkeypatch) -> None:
+    """Stop the executor's clock before every fire these tests use.
+
+    Their minutes are long past on purpose. By the wall clock the executor would
+    expire them (AD-9) or coalesce them toward a newer fire (AD-20); both rules
+    have tests of their own, and these are about the dispatcher.
+    """
+    before = datetime(2020, 1, 1, tzinfo=UTC)
+    monkeypatch.setitem(Executor.__init__.__kwdefaults__, "now", lambda: before)
+
+
+def one_command_at_a_time(monkeypatch) -> None:
+    """Queue the executor's commands instead of running them side by side.
+
+    One tick can dispatch a catch-up and an on-time fire of the same candybar.
+    Side by side, the second is skipped as an overlap or not depending on which
+    script finishes first (AD-20, tested on its own); these tests count both.
+    """
+    lock, handle = asyncio.Lock(), Executor.handle_message
+
+    async def queued(self: Executor, msg: object) -> None:
+        async with lock:
+            await handle(self, msg)
+
+    monkeypatch.setattr(Executor, "handle_message", queued)
 
 
 class InjectedCrash(BaseException):
@@ -192,6 +220,7 @@ def test_effectively_once_under_fault_injection(tmp_path: Path, monkeypatch) -> 
     monkeypatch.setenv("CANDYBAR_CGROUP_ROOT", "")  # no cgroup delegation in CI
     monkeypatch.setattr(dispatcher_role, "ACK_WAIT_SECONDS", DISPATCHER_ACK_WAIT)
     monkeypatch.setattr(executor_role, "ACK_WAIT_SECONDS", EXECUTOR_ACK_WAIT)
+    accept_historical_fires(monkeypatch)
     monkeypatch.setattr(dispatcher_role, "NatsEventSink", _fault_sink("dispatcher"))
     monkeypatch.setattr(executor_role, "NatsEventSink", _fault_sink("executor"))
     FAULTS.update(dispatcher=None, executor=None)
@@ -341,7 +370,15 @@ def test_effectively_once_under_fault_injection(tmp_path: Path, monkeypatch) -> 
                 manual[0].model_dump_json().encode(),
                 headers={"Nats-Msg-Id": f"replay-{uuid4()}"},
             )
+
+            async def manual_done(runs: int) -> bool:
+                return len(_lines(logs["c"])) >= runs and await _bus_idle(js)
+
+            # A different invoke of a candybar that is still running is an
+            # overlap (AD-20), so each one waits for the one before it.
+            await _until(lambda: manual_done(1), "first manual execution")
             await sink.publish(manual[1])  # a distinct UUID is a distinct invoke
+            await _until(lambda: manual_done(2), "second manual execution")
             # Two copies of one key back to back: both in flight together.
             for _ in range(2):
                 await js.publish(
