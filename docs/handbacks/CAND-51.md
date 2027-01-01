@@ -1,6 +1,52 @@
-# CAND-51 implementation checkpoint — explicitly unfinished acceptance
+# CAND-51 implementation checkpoint — UNFINISHED / BLOCKED
 
-## 2027-01-01 quality-review pre-spawn repair
+## Current disposition — Candybar PM owner
+
+**Source candidate:** `da095f9a1525ad89994aced42fd86cde7b2c2b08`,
+branch `cand-51-finite-delete` in
+`/home/delorenj/code/33GOD/candybar/.worktrees/cand-51-finite-delete`.
+**Independent spec delta: BLOCK_SOURCE_SPEC.** The earlier bounded source pass
+on `4e7046fac944de51a23542a48e9281ca59dc0d5e` is superseded by this
+failure, not acceptance of the current candidate. Required independent quality
+approval has **not** been obtained.
+
+A finite claim can pass the durable fence during its minute, stall before the
+actual runner starts, then launch late and record success. The independent
+post-fence probe on `da095f9` observed that wrong outcome with real disposable
+PostgreSQL and a private subprocess, using simulated time; its exit 0 / 1 pass
+**asserts the defect**, not acceptance. The preceding quality probe on `4e7046f`
+likewise asserted the wrong late effect (exit 0 / 1 pass); its pending-claim
+case is distinct from the current post-fence defect. Evidence copies and exact
+bindings are in [`../evidence/cand-51/`](../evidence/cand-51/).
+
+The implementation worker's gates on `da095f9` were **3145 passed, 155
+skipped** (full pytest), **55 passed** (disposable PG/NATS focused suites),
+and ruff/diff checks passed. These do not exercise the failing post-fence seam
+and do not override the independent block. CI's hosted finite-suite execution
+has not been proved. Main has advanced to
+`9a2beaf2178ac14829ecccf416d42dd88e2dda67`; integration and review of that
+main delta are pending. This documentation checkpoint does not alter the
+reviewed application candidate.
+
+**Next executable action in the existing worktree:** repair the actual finite
+launch boundary using retained occurrence provenance so an elapsed finite minute
+cannot start late, without changing cron/manual behavior or reclassifying an
+uncertain/already-started run. Convert the post-fence defect observation into a
+positive real-boundary regression, with on-time, cron/manual, rollback and
+recovery controls; then obtain the spec and quality rechecks invalidated by the
+change. Do not represent a mere post-fence read as an atomic physical-spawn
+proof without addressing the pause window.
+
+Parent-reported live doctor: **exit 2, machine audit unknown**, with
+`update-notifier-download.timer` and `update-notifier-motd.timer` violations,
+and missing enabled owners `arnold-communications:62f830c78699` and
+`earshot-pm:b0a35860840f`; not independently rerun or green. No deployment,
+live feature proof, Gruvato retirement or main landing has occurred. CAND-64's
+separately held ownership, systemd association and hook defects remain open.
+All older sections below are historical evidence; their next-step or source
+verdict wording does not supersede this disposition.
+
+## 2027-01-01 quality-review pre-spawn repair (historical)
 
 Independent quality review of `4e7046fac944de51a23542a48e9281ca59dc0d5e`
 blocked release: a finite claim could persist before invoked publication,

@@ -1,0 +1,72 @@
+import asyncio
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
+import sys
+sys.path.insert(0, '/home/delorenj/code/33GOD/candybar/.worktrees/cand-51-finite-delete/tests')
+from test_finite_integration import finite_db, register, future_minute
+from candybar.registry.store import create_registry_engine, session_scope, claim_invocation, record_terminal_invocation, invocation_by_key, get_run_target, fence_invocation_spawn
+from candybar.registry.finite import reserve_invoke, pending_context
+from candybar.events.builders import build_candybar_invoke
+from candybar.executor.worker import Executor
+from candybar.dispatcher.schedule import SkipSet
+import candybar.registry.store as store
+
+
+def test_claim_before_spawn_then_retry_after_minute(finite_db, monkeypatch, tmp_path):
+    monkeypatch.setenv('CANDYBAR_CGROUP_ROOT', '')
+    monkeypatch.setenv('CANDYBAR_WORK_ROOT', str(tmp_path / 'work'))
+    async def scenario():
+        engine = create_registry_engine(finite_db)
+        try:
+            fire = future_minute()
+            effect = tmp_path / 'late-effect'
+            script = tmp_path / 'effect.sh'
+            script.write_text('#!/bin/sh\nprintf late > "' + str(effect) + '"\n')
+            script.chmod(0o700)
+            async with session_scope(engine) as s:
+                row = await register(s, [fire])
+                row.entrypoint = str(script)
+                cmd = build_candybar_invoke(candybar_id=row.id, name=row.name, trigger='scheduled', tick_id=f'tick:{int(fire.timestamp())//60}')
+                await reserve_invoke(s, cmd, finite=True)
+            async def by_key(k):
+                async with session_scope(engine) as s: return await invocation_by_key(s,k)
+            async def target(i):
+                async with session_scope(engine) as s: return await get_run_target(s,i)
+            async def claim(c):
+                async with session_scope(engine) as s: await claim_invocation(s,c)
+                return True
+            async def record(r):
+                async with session_scope(engine) as s: await record_terminal_invocation(s,r)
+                return True
+            async def fence(k):
+                async with session_scope(engine) as s: return await fence_invocation_spawn(s,k)
+            async def reserved(k):
+                async with session_scope(engine) as s: return await pending_context(s,k)
+            clock = [fire]
+            class SimulatedDateTime(datetime):
+                @classmethod
+                def now(cls, tz=None):
+                    return clock[0].astimezone(tz) if tz else clock[0].replace(tzinfo=None)
+            monkeypatch.setattr(store, 'datetime', SimulatedDateTime)
+            attempts = []
+            async def publish(e):
+                if e.type.endswith('.invoked') and not attempts:
+                    attempts.append('failed')
+                    raise OSError('temporary invoked publication failure')
+            executor = Executor(by_key=by_key, entrypoint=target, claim=claim, fence_spawn=fence, record=record, publish=publish, now=lambda: clock[0], fire_context=AsyncMock(return_value=None), skip_set=AsyncMock(return_value=SkipSet()), reserved_context=reserved)
+            first = AsyncMock(data=cmd.model_dump_json().encode())
+            await executor.handle_message(first)
+            first.nak.assert_awaited_once()
+            pending = await by_key(cmd.idempotency_key)
+            assert pending.launch_state == 'pending' and pending.result is None
+            assert not effect.exists()
+            clock[0] = fire + timedelta(minutes=2)
+            retry = AsyncMock(data=cmd.model_dump_json().encode())
+            await executor.handle_message(retry)
+            assert effect.read_text() == 'late', 'observation: delayed finite subprocess ran'
+            retry.ack.assert_awaited_once()
+            after = await by_key(cmd.idempotency_key)
+            assert after.launch_state == 'started' and after.result == 'success'
+        finally:
+            await engine.dispose()
+    asyncio.run(scenario())

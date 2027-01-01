@@ -1,0 +1,67 @@
+import asyncio
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
+import sys
+sys.path.insert(0, '/home/delorenj/code/33GOD/candybar/.worktrees/cand-51-finite-delete/tests')
+from test_finite_integration import finite_db, future_minute
+from candybar.registry.store import create_registry_engine, session_scope, claim_invocation, record_terminal_invocation, invocation_by_key, get_run_target, get_fire_context, insert_candybar, update_candybar
+from candybar.registry.manifest import CandybarManifest
+from candybar.registry.finite import lock_definition, publish_invoke, release_invoke, pending_context
+from candybar.events.builders import build_candybar_invoke
+from candybar.executor.worker import Executor
+from candybar.dispatcher.schedule import SkipSet
+
+
+def test_cron_reservation_survives_switch_to_finite(finite_db, monkeypatch):
+    monkeypatch.setenv('CANDYBAR_CGROUP_ROOT', '')
+    async def scenario():
+        engine=create_registry_engine(finite_db)
+        try:
+            old=datetime.now(UTC).replace(second=0,microsecond=0)
+            async with session_scope(engine) as s:
+                row=await insert_candybar(s,CandybarManifest(name='cron-variant',schedule=f'{old.minute} {old.hour} * * *',entrypoint='/bin/true'))
+            import candybar.executor.worker as worker
+            class Clock(datetime):
+                @classmethod
+                def now(cls, tz=None):
+                    return old + timedelta(minutes=1)
+            monkeypatch.setattr(worker, 'datetime', Clock)
+            cmd=build_candybar_invoke(candybar_id=row.id,name=row.name,trigger='scheduled',tick_id=f'tick:{int(old.timestamp())//60}')
+            await publish_invoke(lambda: session_scope(engine),AsyncMock(),cmd,finite=False)
+            async with session_scope(engine) as s:
+                active=await lock_definition(s,row.id)
+                await update_candybar(s,active,{'dates':[future_minute().replace(tzinfo=None).isoformat(timespec='minutes')]})
+            async def by_key(k):
+                async with session_scope(engine) as s:return await invocation_by_key(s,k)
+            async def target(i):
+                async with session_scope(engine) as s:return await get_run_target(s,i)
+            async def context(i):
+                async with session_scope(engine) as s:return await get_fire_context(s,i)
+            async def reserved(k):
+                async with session_scope(engine) as s:return await pending_context(s,k)
+            async def claim(c):
+                async with session_scope(engine) as s:await claim_invocation(s,c)
+                return True
+            async def record(r):
+                async with session_scope(engine) as s:await record_terminal_invocation(s,r)
+                return True
+            async def settle(i,f,r,k):
+                async with session_scope(engine) as s:await release_invoke(s,i,k)
+            facts=[]
+            async def pub(e):facts.append(e.type)
+            executor=Executor(by_key=by_key,entrypoint=target,claim=claim,record=record,publish=pub,fire_context=context,reserved_context=reserved,skip_set=AsyncMock(return_value=SkipSet()),settle_skip=settle,now=lambda: old+timedelta(minutes=1))
+            async with session_scope(engine) as s:
+                control=await insert_candybar(s,CandybarManifest(name='cron-control',schedule=f'{old.minute} {old.hour} * * *',entrypoint='/bin/true'))
+            control_cmd=build_candybar_invoke(candybar_id=control.id,name=control.name,trigger='scheduled',tick_id=f'tick:{int(old.timestamp())//60}')
+            await publish_invoke(lambda: session_scope(engine),AsyncMock(),control_cmd,finite=False)
+            control_msg=AsyncMock(data=control_cmd.model_dump_json().encode())
+            await executor.handle_message(control_msg)
+            control_msg.ack.assert_awaited_once()
+            assert any(x.endswith('.completed') for x in facts), f'control did not complete: {facts}'
+            facts.clear()
+            message=AsyncMock(data=cmd.model_dump_json().encode())
+            await executor.handle_message(message)
+            message.ack.assert_awaited_once()
+            assert any(x.endswith('.completed') for x in facts), f'cron command lost after switch; emitted {facts}'
+        finally:await engine.dispose()
+    asyncio.run(scenario())
