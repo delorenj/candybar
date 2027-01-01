@@ -4030,8 +4030,8 @@ jobs:
   - Interval phase changes to UTC quarter-hours; cadence remains 15 minutes.
   - 'Operator directive supersedes original exclusion: AD-22 Candybar self-watchdog remains independent.'
   - Direct exec transaction originally staged detector state until confirmed Telegram delivery; failed notifier preserved prior state.
-  - '352f845de87ff811d510685dc834ae1a247694d9 superseded operator transport with local-only evidence; historical route was 33god-pm telegram:7564050286. Do not restore sends from the old snapshot.'
-  - '6ae66b9a98487e14cdddfad29932c0f4098948fe switched to the owning jev-clairic detector checkout; detector behavior and review are outside CAND-50.'
+  - 352f845de87ff811d510685dc834ae1a247694d9 superseded operator transport with local-only evidence; historical route was 33god-pm telegram:7564050286. Do not restore sends from the old snapshot.
+  - 6ae66b9a98487e14cdddfad29932c0f4098948fe switched to the owning jev-clairic detector checkout; detector behavior and review are outside CAND-50.
   - '2026-12-29: the detector moved with crank into delorenj/crank; same wrapper, new path.'
   native_failing: false
   source_of_truth:
@@ -4068,7 +4068,7 @@ jobs:
   - at: '2026-11-29T03:45:03.777730Z'
     action: read-only-reconcile
     outcome: ok
-    detail: 'CAND-50 current API/manifest direct exec local-only at */15 UTC matches this reconciled definition; scheduled invocation 6ed4840b-857a-57b3-b2a4-ab8f5d3f4f37 tick:29932065 success exit=0 tokens=0, last-run receipt matches and local report error=null. Legacy 061c4dbedc1c remains disabled, paused and external. Original readiness/cutover/verification retained above; no live mutation, send or forced run. Live AC1 Telegram wording conflicts with the later committed local-only boundary; parent must reconcile, not restore transport.'
+    detail: CAND-50 current API/manifest direct exec local-only at */15 UTC matches this reconciled definition; scheduled invocation 6ed4840b-857a-57b3-b2a4-ab8f5d3f4f37 tick:29932065 success exit=0 tokens=0, last-run receipt matches and local report error=null. Legacy 061c4dbedc1c remains disabled, paused and external. Original readiness/cutover/verification retained above; no live mutation, send or forced run. Live AC1 Telegram wording conflicts with the later committed local-only boundary; parent must reconcile, not restore transport.
 - id: systemd:loopback-pins.timer
   wave: CAND-50
   candybar:
@@ -4237,3 +4237,48 @@ jobs:
     action: cutover
     outcome: ok
     detail: candybar 01a1c790-8b9c-7068-adab-de8f3970fc29 enabled; first fire 2026-11-11T07:00:00Z
+- id: systemd:op-token-guard.timer
+  wave: CAND-55
+  candybar:
+    name: op-token-guard
+    description: Daily check that the op command still answers and its generated loaders match the generator
+    tags:
+    - migrated
+    - infra
+    schedule: 15 12 * * *
+    timezone: America/New_York
+    runner:
+      kind: systemd
+      unit: op-token-guard.service
+  native:
+    kind: systemd-timer
+    schedule: OnBootSec=3min; OnCalendar=daily; Persistent=true; RandomizedDelaySec=5m
+    jitter_s: 300
+    unit: op-token-guard.timer
+    unit_file: /home/delorenj/.config/systemd/user/op-token-guard.timer
+  deviations:
+  - OnBootSec=3min dropped; op answers from OpenBao (router.json mode sole) and no longer needs the token in the user manager after a reboot
+  - RandomizedDelaySec=5m dropped
+  - midnight moved to 12:15, so its urgent failure alert arrives by day
+  native_failing: false
+  source_of_truth:
+    repo: delorenj/zshyzsh
+    path: systemd/op-token-guard.timer
+    commit: 3e1551cb638178d2b25dd8f84ce83879973ffd35
+  disable:
+  - systemctl --user disable --now op-token-guard.timer
+  rollback:
+  - systemctl --user enable --now /home/delorenj/.config/systemd/user/op-token-guard.timer
+  status: planned
+  candybar_id: null
+  cutover_at: null
+  verification:
+    invocation_id: null
+    result: null
+    at: null
+  disable_pending: false
+  history:
+  - at: '2027-01-01T16:19:35.926922Z'
+    action: plan
+    outcome: written
+    detail: default disable/rollback commands for systemd-timer
