@@ -26,10 +26,21 @@ from pathlib import Path
 # A bounded lock-acquisition poll, not a schedule (AD-1 clock guard).
 STANDBY_POLL_S = 2.0
 
+# The shell entry hook names its own pid here. Without it a shell that dies
+# while Python is still starting leaves us already reparented, and the user
+# manager that adopted us would pass for a launcher that never goes away.
+LAUNCHER_ENV = 'CANDYBAR_WATCH_LAUNCHER'
+
 
 def parent_pid() -> int:
     """The current parent pid. It changes only when the launcher dies and we are reparented."""
     return os.getppid()
+
+
+def launcher_pid() -> int:
+    """The shell that started this watcher: the pid it declared, else our parent right now."""
+    declared = os.environ.get(LAUNCHER_ENV, '')
+    return int(declared) if declared.isascii() and declared.isdigit() else parent_pid()
 
 
 def _resolved(paths) -> list[str]:

@@ -79,13 +79,15 @@ def watch(
         if not report.ok:
             raise typer.Exit(code=1)
         return
-    from candybar.watch_lock import parent_pid, watch_singleton
+    from candybar.watch_lock import launcher_pid, parent_pid, watch_singleton
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     # CAND-53: the launching shell is this process's parent. When another
     # watcher already covers the tree, stand by (no inotify, no API) and take
     # over when it exits; leave once our own launcher is gone.
-    launcher = parent_pid()
+    launcher = launcher_pid()
+    if parent_pid() != launcher:
+        return  # the shell died while this process was starting
     announced: list[bool] = []
 
     def standby() -> bool:

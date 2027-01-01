@@ -267,9 +267,12 @@ not the normal workflow. No global config is read by plain `sync` or `watch`.
 - Sync operations are serialized across editor hooks and native watchers, then
   read current files and API state; there is no second reconciliation logic.
 - One watcher per watched tree: `candybar watch` takes a non-blocking flock keyed on
-  the resolved tree (`$XDG_RUNTIME_DIR/candybar/watch-<key>.lock`); a second one
-  (another shell's entry hook) exits 0 quietly. The kernel drops the lock when the
-  holder dies.
+  the resolved tree (`$XDG_RUNTIME_DIR/candybar/watch-<key>.lock`). A second one
+  (another shell's entry hook) stands by without watching or calling the API and
+  takes over when the first exits. The kernel drops the lock when the holder dies.
+- A watcher lives as long as the shell that started it: it exits within a few
+  seconds of that shell going away, however it went. The entry hook names its shell
+  in `CANDYBAR_WATCH_LAUNCHER`; without it the parent process at start counts.
 - The migration ledger lock (`deploy/migration/`) is held by a watcher only around
   the single registry write of an actively migrated definition (never across
   registry reads or no-op passes); it waits up to 10s for a running `candybar

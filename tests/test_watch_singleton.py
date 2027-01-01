@@ -17,6 +17,7 @@ def settings(*roots: Path):
 @pytest.fixture(autouse=True)
 def runtime(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    monkeypatch.delenv("CANDYBAR_WATCH_LAUNCHER", raising=False)
 
 
 def test_second_watcher_for_the_same_tree_is_refused_and_slot_is_released(tmp_path):
@@ -112,3 +113,23 @@ def test_without_standby_a_held_slot_is_refused_at_once(tmp_path):
         assert first
         with watch_singleton(settings(tree)) as dup:
             assert not dup
+
+
+@pytest.mark.parametrize(("declared", "watches"), [
+    ("4242", True),     # the shell hook's pid is our parent
+    ("4111", False),    # that shell died before we looked: 4242 is whoever adopted us
+    ("", True),         # started by hand, nothing declared
+    ("zsh", True),      # not a pid: same as nothing declared
+])
+def test_the_declared_launcher_must_still_be_the_parent(tmp_path, monkeypatch, declared, watches):
+    from candybar import watch_lock
+
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    ran, results = [], []
+    _fake_watch_modules(monkeypatch, tree, ran)
+    monkeypatch.setattr(watch_lock, "parent_pid", lambda: 4242)
+    monkeypatch.setenv("CANDYBAR_WATCH_LAUNCHER", declared)
+    _cli_thread(tree, results).join(3)
+    assert results == ["returned"]
+    assert ran == ([{"config_path": None, "launcher_pid": 4242}] if watches else [])
