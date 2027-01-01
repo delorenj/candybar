@@ -110,6 +110,8 @@ jobs:
           cargo test --locked
           cargo fmt --check --manifest-path examples/hello/Cargo.toml
           cargo clippy --locked --manifest-path examples/hello/Cargo.toml -- -D warnings
+          # Its manifest names the built binary, and the gates below load every manifest.
+          cargo build --release --locked --manifest-path examples/hello/Cargo.toml
 
       # Story 1.9: AD-15 grep gate — no LAN IPs or plaintext-secret shapes on
       # deploy surfaces, enforced on every push. ripgrep is not guaranteed on
