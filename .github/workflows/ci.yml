@@ -136,41 +136,19 @@ jobs:
       # Story 1.9: the deployment envelope must build on every push. The
       # image entrypoint migrates the registry first, so the CLI smoke
       # bypasses it with --entrypoint (no database in this job).
+      # The image is the control plane only: since Story 7.2 (AD-17) the host
+      # executor runs every job, so it ships neither Node nor the SDKs. What a
+      # job needs is proven on the runner: the SDK suites above, the unit tests
+      # (CANDYBAR_REQUIRE_*) and the executor integration step below.
       - name: Docker image build
         run: |
           docker build -t candybar:ci .
           docker run --rm --entrypoint /app/.venv/bin/candybar candybar:ci --help >/dev/null
-          docker run --rm --entrypoint node candybar:ci --version
-          # Story 4.2: a node-SDK candybar runs inside the image the way the
-          # executor spawns it (direct exec via shebang, AD-8 env in).
-          docker run --rm --entrypoint sh -v "$PWD/sdks/node:/sdk:ro" \
-            -e CANDYBAR_INVOCATION_ID=ci -e CANDYBAR_ID=ci -e CANDYBAR_TRIGGER=manual \
-            -e CANDYBAR_TICK_ID= -e CANDYBAR_RESULT_FILE=/tmp/result.json candybar:ci \
-            -c '/sdk/examples/hello-node/candybar.mjs && grep -q "\"status\":\"success\"" /tmp/result.json'
-          # Story 4.1: SDK-authored python jobs import candybar_sdk from the image venv.
-          docker run --rm --entrypoint python candybar:ci -c "import candybar_sdk"
 
       # CANDYBAR_REQUIRE_NODE: the node-SDK contract suite must run, never skip.
       # CANDYBAR_REQUIRE_RUST: the rust-SDK contract suite must run, never skip.
       - name: Unit tests
         run: CANDYBAR_REQUIRE_NODE=1 CANDYBAR_REQUIRE_RUST=1 uv run pytest -q
-
-      # Story 4.3: a Rust candybar built on the runner (the unit tests built the
-      # hello example) must load and speak the protocol inside the daemon
-      # image (python:3.13-slim glibc), running as the image's non-root user.
-      - name: Rust SDK example runs inside the image
-        run: |
-          out=$(mktemp -d) && chmod 777 "$out"
-          docker run --rm --entrypoint /job/candybar-hello \
-            -v "$PWD/sdks/rust/examples/hello/target/release:/job:ro" -v "$out:/out" \
-            -e CANDYBAR_INVOCATION_ID=00000000-0000-7000-8000-000000000001 \
-            -e CANDYBAR_ID=00000000-0000-7000-8000-000000000002 \
-            -e CANDYBAR_TRIGGER=manual -e CANDYBAR_TICK_ID= \
-            -e CANDYBAR_RESULT_FILE=/out/result.json \
-            candybar:ci
-          cat "$out/result.json"
-          grep -q '"status":"success"' "$out/result.json"
-          grep -q '"token_spend":1545' "$out/result.json"
 
       # Story 3.1: real cgroup v2 canaries — a 64 MiB allocation must report a
       # memory.peak inside the asserted band and a one-core busy loop a CPU
@@ -259,18 +237,18 @@ jobs:
           DATABASE_URL: postgresql://candybar:candybar@127.0.0.1:5432/candybar_test
 
       # Story 1.9: boot the real image end-to-end in CI — the entrypoint
-      # migrates, all four roles connect, /healthz answers, and docker stop
+      # migrates, the control-plane roles connect, /healthz answers, and docker stop
       # completes inside the 10s grace. Runs last so the integration step
       # above has already created the BLOODBANK_* streams the roles attach.
       - name: Container boot smoke (image vs CI services)
         run: |
-          # Privileged + private cgroupns, as deploy/compose.yml: the
-          # entrypoint must delegate the per-invocation scope tree (3.1).
+          # Roles and cgroup setting as in deploy/compose.yml: no invocation
+          # runs here (AD-17), so there is no scope tree to delegate.
           docker run -d --name candybar-ci --network host \
-            --privileged --cgroupns=private \
+            -e CANDYBAR_CGROUP_ROOT= \
             -e NATS_URL=nats://127.0.0.1:4222 \
             -e DATABASE_URL=postgresql://candybar:candybar@127.0.0.1:5432/candybar_test \
-            candybar:ci
+            candybar:ci --roles heartbeat,dispatcher,api
           healthy=0
           for i in $(seq 1 45); do
             if curl -sf http://127.0.0.1:8700/healthz | grep -q ok; then healthy=1; break; fi
@@ -281,11 +259,7 @@ jobs:
             echo "container never became healthy" >&2
             exit 1
           fi
-          docker exec candybar-ci cat /sys/fs/cgroup/candybar/cgroup.subtree_control | tee /dev/stderr | grep -q memory
           docker exec candybar-ci sh -c 'grep -q "^Uid:[[:space:]]*10001" /proc/1/status'
-          # A real scoped, metered invocation as uid 10001 (the daemon's user).
-          docker cp scripts/container-metering-smoke.py candybar-ci:/tmp/metering-smoke.py
-          docker exec -u candybar candybar-ci python /tmp/metering-smoke.py
           START=$(date +%s%N); docker stop candybar-ci >/dev/null; END=$(date +%s%N)
           ELAPSED_MS=$(( (END - START) / 1000000 ))
           echo "docker stop took ${ELAPSED_MS}ms"
