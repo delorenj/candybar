@@ -152,7 +152,7 @@ async def _run_executor(stop: asyncio.Event) -> None:
             except DuplicateInvocationError:
                 return False
 
-        async def fence_spawn(key: str) -> bool:
+        async def fence_spawn(key: str) -> bool | str:
             async with session_scope(engine) as session:
                 return await fence_invocation_spawn(session, key)
 

@@ -824,6 +824,163 @@ def test_cron_snapshot_backlog_survives_variant_edit(finite_db, monkeypatch):
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("variant,scenario", [
+    ("finite", "retry"), ("finite", "cross"), ("finite", "on_time"), ("finite", "race"),
+    ("finite-switch", "retry"), ("cron", "retry"), ("manual", "retry"),
+])
+def test_pending_spawn_deadline_and_recovery(finite_db, tmp_path, monkeypatch, variant, scenario):
+    from unittest.mock import AsyncMock
+
+    from candybar.dispatcher.schedule import SkipSet
+    from candybar.events.builders import build_candybar_invoke
+    from candybar.executor.worker import Executor
+    from candybar.registry import store
+    from candybar.registry.finite import pending_context
+    from candybar.registry.store import (
+        fence_invocation_spawn,
+        get_run_target,
+        invocation_by_key,
+    )
+
+    monkeypatch.setenv("CANDYBAR_CGROUP_ROOT", "")
+    monkeypatch.setenv("CANDYBAR_WORK_ROOT", str(tmp_path / "work"))
+
+    async def run():
+        engine = create_registry_engine(finite_db)
+        fire = future_minute()
+        clock = [fire - timedelta(minutes=1)]
+        effect = tmp_path / "effect"
+        script = tmp_path / "run.sh"
+        script.write_text(f"#!/bin/sh\nprintf ran >> '{effect}'\n")
+        script.chmod(0o700)
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return clock[0].astimezone(tz) if tz else clock[0].replace(tzinfo=None)
+
+        monkeypatch.setattr(store, "datetime", Clock)
+        try:
+            async with session_scope(engine) as session:
+                if variant in ("finite", "finite-switch"):
+                    row = await register(session, [fire])
+                else:
+                    row = await insert_candybar(session, CandybarManifest(
+                        name=variant, schedule="* * * * *", entrypoint=str(script),
+                    ))
+                row.entrypoint = str(script)
+                cmd = build_candybar_invoke(
+                    candybar_id=row.id, name=row.name,
+                    trigger="manual" if variant == "manual" else "scheduled",
+                    tick_id=None if variant == "manual" else f"tick:{int(fire.timestamp()) // 60}",
+                )
+                await reserve_invoke(session, cmd, finite=variant.startswith("finite"))
+            clock[0] = fire
+
+            async def by_key(key):
+                async with session_scope(engine) as session:
+                    return await invocation_by_key(session, key)
+
+            async def target(identity):
+                async with session_scope(engine) as session:
+                    return await get_run_target(session, identity)
+
+            async def claim_run(claim):
+                async with session_scope(engine) as session:
+                    await claim_invocation(session, claim)
+                return True
+
+            async def fence(key):
+                async with session_scope(engine) as session:
+                    return await fence_invocation_spawn(session, key)
+
+            async def record(rec):
+                async with session_scope(engine) as session:
+                    await record_terminal_invocation(session, rec)
+                return True
+
+            async def reserved(key):
+                async with session_scope(engine) as session:
+                    return await pending_context(session, key)
+
+            events = []
+            fail_first = scenario == "retry"
+
+            async def publish(event):
+                nonlocal fail_first
+                events.append(event)
+                if event.type.endswith(".invoked"):
+                    if scenario == "race":
+                        clock[0] = fire + timedelta(minutes=2)
+                        results = await asyncio.gather(fence(cmd.idempotency_key), fence(cmd.idempotency_key))
+                        assert sorted(results, key=str) == [False, "missed"]
+                    if fail_first:
+                        fail_first = False
+                        raise OSError("invoked publication interrupted")
+                    if scenario == "cross":
+                        clock[0] = fire + timedelta(minutes=2)
+
+            executor = Executor(
+                by_key=by_key, entrypoint=target, claim=claim_run, fence_spawn=fence,
+                record=record, publish=publish, now=lambda: clock[0],
+                fire_context=AsyncMock(return_value=None), skip_set=AsyncMock(return_value=SkipSet()),
+                reserved_context=reserved,
+            )
+            first = AsyncMock(data=cmd.model_dump_json().encode())
+            await executor.handle_message(first)
+            if scenario == "retry":
+                first.nak.assert_awaited_once()
+                pending = await by_key(cmd.idempotency_key)
+                assert pending.launch_state == "pending" and pending.result is None
+                assert not effect.exists()
+                if variant == "finite-switch":
+                    async with session_scope(engine) as session:
+                        active = await lock_definition(session, row.id)
+                        assert active is not None
+                        await update_candybar(session, active, {"schedule": "* * * * *"})
+                clock[0] = fire + timedelta(minutes=2)
+                # An aborted fence must leave the pending claim and occurrence intact.
+                if variant.startswith("finite"):
+                    with pytest.raises(RuntimeError):
+                        async with session_scope(engine) as session:
+                            assert await fence_invocation_spawn(session, cmd.idempotency_key) == "missed"
+                            raise RuntimeError("rollback")
+                    assert (await by_key(cmd.idempotency_key)).result is None
+                retry = AsyncMock(data=cmd.model_dump_json().encode())
+                await executor.handle_message(retry)
+                retry.ack.assert_awaited_once()
+            else:
+                first.ack.assert_awaited_once()
+
+            result = await by_key(cmd.idempotency_key)
+            late_finite = variant.startswith("finite") and scenario != "on_time"
+            if late_finite:
+                assert not effect.exists()
+                assert result.launch_state == "missed" and result.result == "fail"
+                async with session_scope(engine) as session:
+                    ledger = await occurrences(session, row.id)
+                    assert len(ledger) == 1 and ledger[0].disposition == "missed"
+                    assert ledger[0].invocation_id == result.id and ledger[0].settled_at is not None
+                    if variant == "finite":
+                        await recover_finite(session, clock[0])
+                if variant == "finite":
+                    async with session_scope(engine) as session:
+                        assert await known_deleted(session, row.id)
+            else:
+                assert effect.read_text() == "ran"
+                assert result.launch_state == "started" and result.result == "success"
+            duplicate = AsyncMock(data=cmd.model_dump_json().encode())
+            await executor.handle_message(duplicate)
+            duplicate.ack.assert_awaited_once()
+            assert not effect.exists() if late_finite else effect.read_text() == "ran"
+            terminal = [e for e in events if e.type.endswith((".completed", ".failed"))]
+            assert len(terminal) == 2 and terminal[0].id == terminal[1].id
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
 def test_resume_and_operator_skips_settle_durably_before_next_tick(finite_db):
     from fastapi.testclient import TestClient
 

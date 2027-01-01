@@ -1,5 +1,52 @@
 # CAND-51 implementation checkpoint — explicitly unfinished acceptance
 
+## 2027-01-01 quality-review pre-spawn repair
+
+Independent quality review of `4e7046fac944de51a23542a48e9281ca59dc0d5e`
+blocked release: a finite claim could persist before invoked publication,
+then execute late after pending-claim redelivery. Its real-PG subprocess probe
+observed the incorrect effect; it was a defect observation, not a passing
+acceptance test. Current fetched main remains `cc950a8785cdcfe311716fc8a1df847a0f302af0`.
+
+The pre-spawn decision now serializes under the retained identity lock and
+checks durable reservation provenance (or matching claimed occurrence if no
+reservation). An expired finite **pending**, never-fenced claim atomically
+settles its occurrence as `missed` and records a non-running terminal failure;
+the normal retained terminal fact is republished with stable ID. Started or
+uncertain claims are not classified missed. Cron/manual pending claims retain
+normal recovery. A crash after a successful spawn fence remains the separate
+CAND-64 uncertain-outcome hold; this change does not claim to repair that race.
+The guard is at the durable fence, not a physical atomic guarantee over a later
+OS process spawn after a process pause.
+
+Real executor/subprocess and disposable PG regressions cover failed invoked
+publication and next-minute redelivery, initial-attempt crossing, finite-to-cron
+edit, on-time finite, cron/manual recovery, rollback, concurrent fence decisions,
+replay, occurrence settlement and eligible deletion. Publication is injected;
+no live daemon restart is claimed. Initial test setup accidentally advanced the
+clock before finite registration (4 failed, 2 passed); moving the simulated
+clock after registration fixed the fixture, without weakening validation.
+
+Source gates after final code edits:
+
+- `heavy uv run pytest -q --tb=short`: **3145 passed, 155 skipped**, 211.91s.
+- With disposable loopback PG/NATS and `CAND51_DISPOSABLE_PG=1`,
+  `CANDYBAR_TEST_NATS=1`, `CANDYBAR_TEST_PG=1`, `heavy uv run pytest -q
+  tests/test_finite_integration.py tests/test_finite_schemas.py
+  tests/test_finite_schedules.py tests/test_executor_claim_integration.py
+  --tb=short`: **55 passed**. Alembic path_separator warnings remain.
+- `uv run ruff check .` and `git diff --check origin/main`: **passed**.
+- `.github/workflows/ci.yml` now selects the opt-in finite integration suite
+  against the CI Postgres service and a dedicated disposable JetStream before
+  the shared CI bus starts. The equivalent suite passed locally against the
+  separately created disposable services; the actual GitHub Actions workflow
+  has not yet run on the hosted runner.
+
+Parent must request independent spec delta review, then the same quality
+reviewer's recheck. Neither review, live canaries, deployment, main landing,
+nor Gruvato retirement is claimed here. The previously recorded doctor exit 2
+and CAND-64 hold remain unchanged.
+
 ## 2027-01-01 independent spec findings and repair candidate
 
 Independent review of `f7a93e4cf60f0fc3c01df9347538fedf758e177e`
@@ -303,6 +350,7 @@ lane. No main landing or deployment is authorized by this handback.
 ## Explicit owned paths
 
 ```text
+.github/workflows/ci.yml (quality-review CI selection only)
 README.md
 pyproject.toml
 uv.lock

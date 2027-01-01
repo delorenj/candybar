@@ -788,19 +788,45 @@ async def invocation_admission(engine: AsyncEngine, key: str) -> AsyncIterator[b
         yield bool(result.scalar_one())
 
 
-async def fence_invocation_spawn(session: AsyncSession, key: str) -> bool:
-    """Atomically fence pending publication before a single process may spawn.
+async def fence_invocation_spawn(session: AsyncSession, key: str) -> bool | str:
+    """Fence a spawn or atomically settle a never-started expired finite claim.
 
-    `started_at` becomes this moment: a claim another executor left pending can
-    be resumed up to an ack wait later, and its age must count from this run.
+    Identity locking serializes edits, deletion and occurrence settlement with
+    this decision. Only the pending state proves no spawn fence was granted;
+    a started or unknown row must never be reclassified as missed.
     """
-    result = await session.execute(
-        update(Invocation)
-        .where(Invocation.idempotency_key == key, Invocation.result.is_(None),
-               Invocation.launch_state == "pending")
-        .values(launch_state="started", started_at=datetime.now(UTC))
+    initial = await session.scalar(select(Invocation).where(Invocation.idempotency_key == key))
+    if initial is None:
+        return False
+    await lock_definition(session, initial.candybar_id)
+    row = await session.scalar(select(Invocation).where(
+        Invocation.idempotency_key == key,
+    ).with_for_update().execution_options(populate_existing=True))
+    if row is None or row.result is not None or row.launch_state != "pending":
+        return False
+    pending = await session.get(PendingInvocation, key)
+    from .models import CandybarOccurrence
+
+    fire = datetime.fromtimestamp(int(row.tick_id.removeprefix("tick:")) * 60, UTC) if row.tick_id else None
+    occurrence = await session.get(CandybarOccurrence, (row.candybar_id, fire)) if fire else None
+    finite = pending.finite if pending is not None else (
+        occurrence is not None and occurrence.invocation_id == row.id
     )
-    return result.rowcount == 1
+    now = datetime.now(UTC)
+    if row.trigger != "manual" and finite and fire is not None and fire < now.replace(second=0, microsecond=0):
+        if occurrence is None or occurrence.invocation_id != row.id or occurrence.settled_at is not None:
+            raise FiniteClaimRefused("pending finite claim has no unsettled occurrence")
+        await settle_occurrence(session, row.candybar_id, fire, "missed", invocation_id=row.id, now=now)
+        row.launch_state = "missed"
+        row.result = "fail"
+        row.error_message = "finite occurrence missed before spawn"
+        row.finished_at = now
+        await session.flush()
+        return "missed"
+    row.launch_state = "started"
+    row.started_at = now
+    await session.flush()
+    return True
 
 
 async def candybar_tags(session: AsyncSession, candybar_id: UUID) -> list[str] | None:

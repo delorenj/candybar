@@ -265,7 +265,7 @@ class Executor:
         command_max_age: timedelta = COMMAND_MAX_AGE,
         now: Callable[[], datetime] | None = None,
         origin: Callable[[UUID], Awaitable[str | None]] | None = None,
-        fence_spawn: Callable[[str], Awaitable[bool]] | None = None,
+        fence_spawn: Callable[[str], Awaitable[bool | str]] | None = None,
         origin_timeout: float = 2.5,
         deleted: Callable[[UUID], Awaitable[bool]] | None = None,
         settle_skip: Callable[[UUID, datetime | None, str, str], Awaitable[None]] | None = None,
@@ -467,6 +467,9 @@ class Executor:
                         log.exception("deletion fence failed for %s", key)
                         await msg.nak(delay=1)  # type: ignore[attr-defined]
                         return
+                    if fenced == "missed":
+                        await self._lost_claim_race(envelope, key, msg)
+                        return
                     if not fenced:
                         await msg.nak(delay=5)  # type: ignore[attr-defined]
                         return
@@ -627,8 +630,11 @@ class Executor:
                 log.exception("spawn fence failed for %s", key)
                 await msg.nak(delay=1)  # type: ignore[attr-defined]
                 return
+            if fenced == "missed":
+                await self._lost_claim_race(envelope, key, msg)
+                return
             if not fenced:
-                await msg.nak(delay=5)  # type: ignore[attr-defined]
+                await self._lost_claim_race(envelope, key, msg)
                 return
 
         # A str is the bare-entrypoint exec default; a dict is a runner (7.3).
