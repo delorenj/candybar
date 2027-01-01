@@ -1,0 +1,13 @@
+# Source fixture only. The release owner must choose a real future minute
+# and explicitly register/enable it; this worker never mutates the registry.
+[candybar]
+name = "finite-one-canary"
+description = "CAND-51 harmless one-date registration fixture"
+dates = ["2099-01-01T12:00"]
+timezone = "UTC"
+enabled = false
+tags = ["canary"]
+
+[candybar.runner]
+kind = "exec"
+argv = ["/bin/true"]

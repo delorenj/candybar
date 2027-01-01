@@ -63,3 +63,32 @@ def _cwd_outside_the_checkout(tmp_path_factory: pytest.TempPathFactory, monkeypa
     # project-scoped and hides the fake registry rows the CLI tests list. Run every test from an
     # empty directory; tests that need the repo pass absolute paths.
     monkeypatch.chdir(tmp_path_factory.mktemp("cwd"))
+
+
+@pytest.fixture(autouse=True)
+def _finite_lifecycle_test_doubles(monkeypatch):
+    """Memory API rigs have no SQL; lifecycle integration uses real AsyncSessions."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    import candybar.api.app as api
+    from candybar.api import stream
+    from candybar.steward import worker as steward
+
+    real_publish = api.publish_invoke
+    real_deleted = stream.known_deleted
+
+    async def publish(factory, sink, command):
+        async with factory() as session:
+            is_sql = isinstance(session, AsyncSession)
+        if is_sql:
+            return await real_publish(factory, sink, command)
+        await sink(command)
+        return True
+
+    async def deleted(session, identity):
+        return await real_deleted(session, identity) if isinstance(session, AsyncSession) else False
+
+    monkeypatch.setattr(api, "publish_invoke", publish)
+    monkeypatch.setattr(stream, "known_deleted", deleted)
+    monkeypatch.setattr(api, "known_deleted", deleted)
+    monkeypatch.setattr(steward, "known_deleted", deleted)

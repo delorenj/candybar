@@ -50,6 +50,14 @@ cargo build --release
 candybar register .
 ```
 
+For a finite job, the same manifest accepts
+`dates = ["2099-01-01T09:00"]` plus an IANA `timezone`, with no `schedule`.
+Candybar validates future local minutes and rejects duplicate or ambiguous
+dates. This execution-only crate does not parse registration definitions or
+require a cron field. `Trigger::Scheduled`, UTC tick identity and the result
+file protocol stay unchanged; manual execution consumes no date. Exhaustion
+removes only the active definition, retaining history under its original UUID.
+
 The working example is [`examples/hello`](examples/hello), a standalone crate
 like an author's own. Build and register it with
 `cargo build --release --manifest-path sdks/rust/examples/hello/Cargo.toml`

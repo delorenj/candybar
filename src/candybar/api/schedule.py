@@ -49,6 +49,7 @@ from ..dispatcher.schedule import (
     next_fire,
 )
 from ..events.vocabulary import scheduled_idempotency_key, tick_id_for_minute
+from ..schedules import ScheduleStrategy
 from ..timezones import DEFAULT_TIMEZONE, TimezoneError, resolve_timezone
 
 log = logging.getLogger(__name__)
@@ -73,11 +74,16 @@ class WindowCandybar:
 
     id: UUID
     name: str
-    schedule: str
+    schedule: str | None
     noise: bool
     created_at: datetime
     timezone: str = DEFAULT_TIMEZONE
     enabled: bool = True
+    dates: tuple[str, ...] | None = None
+
+    @property
+    def strategy(self):
+        return ScheduleStrategy.of(self)
 
     @property
     def tz(self) -> tzinfo:
@@ -100,6 +106,7 @@ class WindowCandybar:
             created_at=row.created_at.astimezone(UTC),
             timezone=getattr(row, "timezone", DEFAULT_TIMEZONE),
             enabled=getattr(row, "enabled", True),
+            dates=tuple(row.dates) if getattr(row, "dates", None) is not None else None,
         )
 
 
@@ -112,13 +119,16 @@ def fire_key(candybar_id: UUID, fire_time: datetime) -> str:
 class ScheduleRow:
     candybar_id: UUID
     name: str
-    schedule: str
+    schedule: str | None
     noise: bool
     fire_time: datetime
     state: str
     covered: bool  # an operator skip (occurrence / rest_of_day) covers this fire
     last_result: str | None = None  # past rows only: the recorded invocation's result
     enabled: bool = True  # the candybar's flag (Story 7.5); not part of the contract row
+
+    dates: tuple[str, ...] | None = None
+    timezone: str = "UTC"
 
     @property
     def skipped(self) -> bool:
@@ -135,7 +145,7 @@ class ScheduleRow:
         body: dict[str, Any] = {
             "candybarId": str(self.candybar_id),
             "name": self.name,
-            "schedule": self.schedule,
+            **(ScheduleStrategy.of(self).wire() if self.dates is not None else {"schedule": self.schedule}),
             "fireTime": self.fire_time.astimezone(UTC).isoformat(),
             "state": self.state,
         }
@@ -225,7 +235,7 @@ def is_fire_of(candybar: WindowCandybar, fire: datetime) -> bool:
     stream does not invent one either.
     """
     return fire >= _registered_floor(candybar) and matches_tick(
-        candybar.schedule, fire, candybar.tz
+        candybar.strategy, fire, candybar.tz
     )
 
 
@@ -244,7 +254,7 @@ def fires_on_day(candybar: WindowCandybar, day: date) -> datetime | None:
     if end <= _registered_floor(candybar):
         return None  # the whole day predates registration: no rows that day
     return next(
-        fires_between(candybar.schedule, max(start, _registered_floor(candybar)), end, tz=tz),
+        fires_between(candybar.strategy, max(start, _registered_floor(candybar)), end, tz=tz),
         None,
     )
 
@@ -263,6 +273,7 @@ def schedule_row(
         candybar_id=candybar.id,
         name=candybar.name,
         schedule=candybar.schedule,
+        dates=candybar.dates, timezone=candybar.timezone,
         noise=candybar.noise,
         fire_time=fire,
         state=row_state(fire, candybar.id, cut=cut, current=current),
@@ -280,7 +291,7 @@ def _fires_in(
         end = min(end, cut)  # disabled: never dispatched, so no fire at or after `cut`
     if lo >= end:
         return ()
-    return fires_between(candybar.schedule, lo, end, tz=candybar.tz)
+    return fires_between(candybar.strategy, lo, end, tz=candybar.tz)
 
 
 def next_fire_of(
@@ -296,7 +307,7 @@ def next_fire_of(
         return None
     try:
         return next_fire(
-            candybar.schedule,
+            candybar.strategy,
             max(cut, _registered_floor(candybar)),
             tz=candybar.tz,
             skips=skips,
@@ -342,6 +353,7 @@ def next_row(
         candybar_id=candybar.id,
         name=candybar.name,
         schedule=candybar.schedule,
+        dates=candybar.dates, timezone=candybar.timezone,
         noise=candybar.noise,
         fire_time=fire,
         state=STATE_CURRENT,

@@ -193,8 +193,13 @@ def test_registry_claim_locks_registration_before_checking_unresolved(unresolved
             self.calls = []
             self.flush = AsyncMock()
 
+        async def get(self, model, identity, **kwargs):
+            assert kwargs.get("with_for_update") is True
+            self.calls.append(("identity_lock" if model.__name__ == "CandybarRecord" else "definition_lock", model.__name__))
+            return SimpleNamespace(dates=None)
+
         async def execute(self, statement):
-            self.calls.append(("lock", str(statement)))
+            self.calls.append(("release" if str(statement).startswith("DELETE") else "lock", str(statement)))
             return SimpleNamespace(rowcount=1)
 
         async def scalar(self, statement):
@@ -212,13 +217,13 @@ def test_registry_claim_locks_registration_before_checking_unresolved(unresolved
         if unresolved:
             with pytest.raises(DuplicateInvocationError):
                 await claim_invocation(session, claim)
-            assert [call[0] for call in session.calls] == ["lock", "check"]
+            assert [call[0] for call in session.calls] == ["identity_lock", "definition_lock", "release", "lock", "check"]
             session.flush.assert_not_awaited()
         else:
             await claim_invocation(session, claim)
-            assert [call[0] for call in session.calls] == ["lock", "check", "add"]
+            assert [call[0] for call in session.calls] == ["identity_lock", "definition_lock", "release", "lock", "check", "add"]
             assert session.calls[-1][1].launch_state == "pending"
             session.flush.assert_awaited_once()
-        assert "UPDATE candybars" in session.calls[0][1]
-        assert "invocations.result IS NULL" in session.calls[1][1]
+        assert "UPDATE candybars" in session.calls[3][1]
+        assert "invocations.result IS NULL" in session.calls[4][1]
     asyncio.run(scenario())

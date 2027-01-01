@@ -70,6 +70,14 @@ candybar register path/to/job-dir
 candybar run <id>            # fire it now, out of schedule
 ```
 
+For a finite job, replace `schedule` with
+`dates = ["2099-01-01T09:00"]` and an IANA `timezone`. Do not supply both.
+Candybar's manifest/API parser validates future local minutes, duplicates and
+DST ambiguity. This execution-only SDK neither parses registration definitions
+nor requires a cron field. Its result protocol and scheduled/manual triggers
+are unchanged; manual execution consumes no finite date and UUID history
+survives automatic removal of an exhausted definition.
+
 ## Install
 
 This package is not on the npm registry yet (publishing is deferred). Install

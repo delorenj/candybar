@@ -57,6 +57,7 @@ from ..registry import (
     list_candybars,
     list_skips,
 )
+from ..registry.finite import known_deleted
 from .schedule import (
     CurrentKey,
     WindowCandybar,
@@ -97,7 +98,7 @@ STREAM_TRIGGERS: dict[str, str] = {
 # The contract definition fields a `definition.changed` may report: the
 # entrypoint is executor-internal and is never echoed (Story 5.1).
 VISIBLE_FIELDS = frozenset(
-    {"name", "description", "tags", "schedule", "timezone", "noise", "enabled", "archived"}
+    {"name", "description", "tags", "schedule", "dates", "timezone", "noise", "enabled", "archived"}
 )
 
 BUFFER_SIZE = 1024  # events kept for Last-Event-ID replay
@@ -188,6 +189,7 @@ class ScheduleStream:
         self._last_tick: datetime | None = None
         self._current: CurrentKey = None
         self._current_json: dict[str, Any] | None = None
+        self._deleted: set[UUID] = set()
         self._handlers = {
             voc.TYPE_TICK_FIRED: self._on_tick,
             voc.TYPE_CANDYBAR_INVOKED: self._on_invocation,
@@ -195,6 +197,7 @@ class ScheduleStream:
             voc.TYPE_CANDYBAR_FAILED: self._on_invocation,
             voc.TYPE_CANDYBAR_SKIPPED: self._on_skipped,
             voc.TYPE_CANDYBAR_CREATED: self._on_definition,
+            voc.TYPE_CANDYBAR_DELETED: self._on_deleted,
             voc.TYPE_CANDYBAR_UPDATED: self._on_definition,
         }
 
@@ -281,8 +284,10 @@ class ScheduleStream:
         async with self._session_factory() as session:
             candybars = {row.id: WindowCandybar.of(row) for row in await list_candybars(session)}
             skip_rows = await list_skips(session, widen_skip_window(cut, None)[0])
-        if overlay is not None:
+        if overlay is not None and overlay.id not in self._deleted:
             candybars[overlay.id] = overlay
+        for deleted in self._deleted:
+            candybars.pop(deleted, None)
         # After the overlay: a skip's local dates follow the zone the fire
         # times are computed in.
         skips = group_skips(skip_rows, {c.id: c.tz for c in candybars.values()})
@@ -366,10 +371,24 @@ class ScheduleStream:
         }
         self._emit(EVENT_SKIP_APPLIED, body, fire=fire)
 
+    async def _on_deleted(self, fact: Any) -> None:
+        self._deleted.add(fact.data.candybar_id)
+        self._emit("definition.deleted", {
+            "key": f"definition:{fact.data.candybar_id}", "at": utc_iso(fact.time),
+            "candybarId": str(fact.data.candybar_id), "change": "deleted",
+            "definition": None, "rows": [],
+        })
+        await self._refresh_current(at=fact.time)
+
     async def _on_definition(self, fact: Any) -> None:
         data = fact.data
+        if data.candybar_id in self._deleted:
+            return
         async with self._session_factory() as session:
             stored = await get_candybar(session, data.candybar_id)
+            if stored is None and await known_deleted(session, data.candybar_id):
+                self._deleted.add(data.candybar_id)
+                return
             fields = (
                 {
                     "id": stored.id,
@@ -377,6 +396,7 @@ class ScheduleStream:
                     "description": stored.description,
                     "tags": list(stored.tags),
                     "schedule": stored.schedule,
+                    "dates": getattr(stored, "dates", None),
                     "timezone": stored.timezone,
                     "noise": stored.noise,
                     "enabled": getattr(stored, "enabled", True),
@@ -395,7 +415,8 @@ class ScheduleStream:
                     "name": data.name,
                     "description": data.description,
                     "tags": list(data.tags),
-                    "schedule": data.schedule,
+                    "schedule": getattr(data, "schedule", None),
+                    "dates": getattr(data, "dates", None),
                     "timezone": data.timezone,
                     "noise": data.noise,
                     "enabled": data.enabled,
@@ -408,6 +429,10 @@ class ScheduleStream:
                 log.warning("live stream: updated fact for unknown candybar %s", data.candybar_id)
                 return
             changes = {k: v for k, v in data.changes.items() if k in VISIBLE_FIELDS}
+            if "dates" in changes:
+                fields["schedule"] = None
+            elif "schedule" in changes:
+                fields["dates"] = None
             fields.update(changes)  # a no-op when the row already committed
         definition = SimpleNamespace(**fields)
         candybar = WindowCandybar.of(definition)

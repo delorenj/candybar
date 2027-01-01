@@ -76,7 +76,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
@@ -150,6 +150,16 @@ from candybar.registry import (
     upsert_profile,
     uuid7,
 )
+from candybar.registry.finite import (
+    ActiveWorkError,
+    delete_definition,
+    known_deleted,
+    publish_deletions,
+    publish_invoke,
+    replace_dates,
+    settle_elapsed,
+)
+from candybar.schedules import ScheduleStrategy
 from candybar.steward.model import (
     CANCELLED,
     MODEL_FOR_ACTION,
@@ -204,7 +214,8 @@ class RegisterRequest(BaseModel):
     name: str
     description: str = ""
     tags: list[str] = []
-    schedule: str
+    schedule: str = Field(default=None)  # type: ignore[assignment]
+    dates: list[str] = Field(default=None)  # type: ignore[assignment]
     timezone: str = "UTC"
     # Exactly one of the two (Story 7.3, AD-18); the manifest enforces it.
     entrypoint: str | None = None
@@ -217,7 +228,7 @@ class RegisterRequest(BaseModel):
         # Reuses the manifest validators (slug name, 5-field cron); the
         # route then requires an absolute, existing entrypoint
         # (`entrypoint_problem`) — the CLI resolves relative paths first.
-        return CandybarManifest.model_validate(self.model_dump())
+        return CandybarManifest.model_validate(self.model_dump(exclude_unset=True))
 
 
 class UpdateRequest(BaseModel):
@@ -234,6 +245,7 @@ class UpdateRequest(BaseModel):
     description: str = Field(default=None)  # type: ignore[assignment]
     tags: list[str] = Field(default=None)  # type: ignore[assignment]
     schedule: str = Field(default=None)  # type: ignore[assignment]
+    dates: list[str] = Field(default=None)  # type: ignore[assignment]
     timezone: str = Field(default=None)  # type: ignore[assignment]
     entrypoint: str = Field(default=None)  # type: ignore[assignment]
     # A runner object replaces the entrypoint and vice versa: whichever the
@@ -390,7 +402,7 @@ def definition_of(row: Any) -> dict[str, Any]:
         "name": row.name,
         "description": row.description,
         "tags": list(row.tags),
-        "schedule": row.schedule,
+        **ScheduleStrategy.of(row).wire(),
         "timezone": row.timezone,
         # A runner row's entrypoint column is only a label: the definition is
         # the runner. At most one of the two is ever set.
@@ -457,7 +469,11 @@ def create_app(
         at = clock()
         kind = (row.runner or {}).get("kind", "exec")
         # Counting a schedule's fires walks croniter: off the event loop, cached per day.
-        fires = await asyncio.to_thread(fires_per_day, row.schedule, row.timezone, at)
+        if getattr(row, "dates", None) is not None:
+            strategy = ScheduleStrategy.of(row)
+            fires = sum(1 for f in strategy.instants if at <= f < at + timedelta(days=1))
+        else:
+            fires = await asyncio.to_thread(fires_per_day, row.schedule, row.timezone, at)
         return build_cost(
             cost_row.totals if cost_row is not None else None,
             window_days=cost_row.window_days if cost_row is not None else cost_window,
@@ -517,6 +533,7 @@ def create_app(
     async def register(body: RegisterRequest) -> JSONResponse:
         try:
             manifest = body.to_manifest()
+            manifest.require_future(clock())
         except ValueError as exc:
             # pydantic wraps the field validators; keep the message readable.
             return problem(422, "Invalid candybar definition", str(exc)[:500])
@@ -543,6 +560,7 @@ def create_app(
                     description=manifest.description,
                     tags=list(manifest.tags),
                     schedule=manifest.schedule,
+                    dates=manifest.dates,
                     timezone=manifest.timezone,
                     noise=manifest.noise,
                     enabled=manifest.enabled,
@@ -592,6 +610,21 @@ def create_app(
         if body is None:
             return problem(404, "Candybar not found", f"no candybar registered with id {candybar_id}")
         return JSONResponse(content=body)
+
+    @app.delete("/candybars/{candybar_id}", status_code=204)
+    async def delete(candybar_id: UUID) -> Response:
+        try:
+            async with session_factory() as session:
+                deleted = await delete_definition(session, candybar_id, now=clock())
+        except ActiveWorkError as exc:
+            return problem(409, "Candybar has active work", str(exc))
+        if not deleted:
+            return problem(404, "Candybar not found", f"unknown candybar {candybar_id}")
+        try:
+            await publish_deletions(session_factory, sink.publish)
+        except Exception:
+            log.exception("deletion committed; outbox awaits tick recovery")
+        return Response(status_code=204)
 
     @app.get("/candybars/{candybar_id}/runner")
     async def runner_of(candybar_id: UUID) -> JSONResponse:
@@ -656,7 +689,7 @@ def create_app(
             {
                 "id": str(row.id),
                 "name": row.name,
-                "schedule": row.schedule,
+                **ScheduleStrategy.of(row).wire(),
                 "timezone": row.timezone,
                 "enabled": row.enabled,
                 "archived": row.archived,
@@ -714,12 +747,29 @@ def create_app(
                     base["entrypoint"] = None  # the runner replaces the entrypoint
                 if patch.get("entrypoint") is not None and "runner" not in patch:
                     base["runner"] = None  # the entrypoint replaces the runner
+                if "schedule" in patch and "dates" in patch:
+                    return problem(422, "Invalid schedule", "supply schedule or dates, not both")
+                if "dates" in patch:
+                    base.pop("schedule", None)
+                if "schedule" in patch:
+                    base.pop("dates", None)
                 try:
-                    merged = CandybarManifest.model_validate({**base, **patch})
+                    merged = CandybarManifest.model_validate({**base, **patch}, context={"retained_definition": True})
+                    if any(k in patch for k in ("schedule", "dates", "timezone")):
+                        retained = await replace_dates(
+                            session, row, ScheduleStrategy.of(merged), now=clock(),
+                            newly_supplied=("dates" in patch or "timezone" in patch), validate_only=True,
+                        )
+                        merged = merged.model_copy(update={
+                            "schedule": retained.schedule,
+                            "dates": list(retained.dates) if retained.dates is not None else None,
+                        })
                 except ValueError as exc:
                     return problem(422, "Invalid candybar definition", str(exc)[:500])
                 wanted = merged.model_dump()
-                changes = {k: wanted[k] for k in patch if wanted[k] != current[k]}
+                changes = {k: wanted[k] for k in patch if wanted[k] != current.get(k)}
+                if "dates" in changes:
+                    changes.pop("schedule", None)
                 if not changes:
                     # Nothing differs from the stored row: no fact, no write.
                     return JSONResponse(content=await detail_json(session, row))
@@ -793,6 +843,8 @@ def create_app(
                     f"could not publish candybar.updated; the {flag} flag is unchanged",
                 )
             row = await update_candybar(session, row, {flag: value})
+            if flag == "enabled" and value and getattr(row, "dates", None) is not None:
+                await settle_elapsed(session, row, now=clock(), before=clock())
             result = await detail_json(session, row)
         return JSONResponse(content=result)
 
@@ -886,7 +938,7 @@ def create_app(
         skip publishes nothing and keeps the first row.
         """
         async with session_factory() as session:
-            row = await get_candybar(session, candybar_id)
+            row = await lock_candybar(session, candybar_id)
             if row is None:
                 return problem(
                     404, "Candybar not found", f"no candybar registered with id {candybar_id}"
@@ -989,7 +1041,8 @@ def create_app(
             event_id=command_id,
         )
         try:
-            await sink.publish(command)
+            if not await publish_invoke(session_factory, sink.publish, command):
+                return problem(404, "Candybar not found", f"unknown candybar {candybar_id}")
         except BUS_ERRORS as exc:
             # A timed-out publish may still have been stored: say so rather
             # than promise "nothing happened" (a blind retry is a 2nd run).
@@ -1036,10 +1089,8 @@ def create_app(
     ) -> JSONResponse:
         """A candybar's recorded invocations, newest first."""
         async with session_factory() as session:
-            if await get_candybar(session, candybar_id) is None:
-                return problem(
-                    404, "Candybar not found", f"no candybar registered with id {candybar_id}"
-                )
+            if await get_candybar(session, candybar_id) is None and not await known_deleted(session, candybar_id):
+                return problem(404, "Candybar not found", f"unknown candybar {candybar_id}")
             rows = await list_invocations(session, candybar_id, limit)
             body = [invocation_row_json(r) for r in rows]
         return JSONResponse(content={"candybarId": str(candybar_id), "invocations": body})
@@ -1275,7 +1326,7 @@ def create_app(
     ) -> JSONResponse:
         """A candybar's steward tasks, newest first."""
         async with session_factory() as session:
-            if await get_candybar(session, candybar_id) is None:
+            if await get_candybar(session, candybar_id) is None and not await known_deleted(session, candybar_id):
                 return problem(
                     404, "Candybar not found", f"no candybar registered with id {candybar_id}"
                 )

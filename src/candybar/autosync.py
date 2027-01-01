@@ -230,7 +230,10 @@ def _read(api, job_id: str) -> dict[str, Any]:
     if row is None:
         raise ValueError(f'registration {job_id} disappeared; refusing to recreate')
     result = {**row, **api.runner(job_id)}
-    missing = set(SYNCED_FIELDS) - result.keys()
+    schedule_fields = {"dates"} if "dates" in result else {"schedule"}
+    if ("schedule" in result) == ("dates" in result):
+        raise ValueError(f'{job_id}: API readback must carry exactly one schedule variant')
+    missing = (set(SYNCED_FIELDS) - {"schedule", "dates"} | schedule_fields) - result.keys()
     if missing:
         raise ValueError(f'{job_id}: incomplete API readback: {sorted(missing)}')
     return result

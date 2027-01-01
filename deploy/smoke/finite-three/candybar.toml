@@ -1,0 +1,13 @@
+# Source fixture only. Choose actual future minutes at release time.
+# Real intended-effect proof is separate from this harmless /bin/true fixture.
+[candybar]
+name = "finite-three-canary"
+description = "CAND-51 harmless three-date registration fixture"
+dates = ["2099-01-01T12:00", "2099-01-01T12:01", "2099-01-01T12:02"]
+timezone = "UTC"
+enabled = false
+tags = ["canary"]
+
+[candybar.runner]
+kind = "exec"
+argv = ["/bin/true"]

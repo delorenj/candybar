@@ -303,7 +303,7 @@ class Dispatcher:
             await self._coalesce(entries, last, tick, overrides)  # type: ignore[arg-type]
         count = 0
         for entry in entries:
-            if matches_tick(entry.schedule, minute, entry.tz):
+            if matches_tick(entry.strategy, minute, entry.tz):
                 reason = overrides.get(entry.id, NO_SKIPS).reason_for(minute)
                 if reason is not None:
                     await self._publish(operator_skipped_for(entry, minute, reason, tick))
@@ -333,7 +333,7 @@ class Dispatcher:
                 self._window,
                 (minute - self._window).isoformat(),
             )
-        plans = plan_misfires(entries, last, minute, window=self._window, skips=overrides)
+        plans = plan_misfires([e for e in entries if e.dates is None], last, minute, window=self._window, skips=overrides)
         for plan in plans:
             overrides_for = overrides.get(plan.entry.id, NO_SKIPS)
             facts = [(fire, None) for fire in plan.skipped]

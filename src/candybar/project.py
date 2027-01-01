@@ -66,7 +66,7 @@ MULTI_TABLE = "candybars"
 _TOP_LEVEL = frozenset({SINGLE_TABLE, MULTI_TABLE})
 
 # The writable definition fields, in the order a written file lists them.
-FIELD_ORDER = ("name", "description", "tags", "schedule", "timezone", "entrypoint", "noise", "enabled")
+FIELD_ORDER = ("name", "description", "tags", "schedule", "dates", "timezone", "entrypoint", "noise", "enabled")
 RUNNER_ORDER = (
     "kind", "argv", "workdir", "env", "timeout_s", "unit", "profile", "job_id",
     "webhook", "url", "data", "on_failure",
@@ -74,7 +74,7 @@ RUNNER_ORDER = (
 # The fields `register --update` keeps in step with the registry (PATCH-able).
 # `enabled` is deliberately absent: it is the state a candybar is *created*
 # in; pause/resume own it afterwards.
-SYNCED_FIELDS = ("description", "tags", "schedule", "timezone", "entrypoint", "runner", "noise")
+SYNCED_FIELDS = ("description", "tags", "schedule", "dates", "timezone", "entrypoint", "runner", "noise")
 
 _BARE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
@@ -465,7 +465,7 @@ def drift(manifest: CandybarManifest, registered: Mapping[str, Any]) -> dict[str
     wanted = definition(manifest)
     changes: dict[str, Any] = {}
     for key in SYNCED_FIELDS:
-        if key not in registered:
+        if key not in registered and not (key in ("schedule", "dates") and ("schedule" in registered or "dates" in registered)):
             continue
         have = registered.get(key)
         want = wanted.get(key)
@@ -473,6 +473,10 @@ def drift(manifest: CandybarManifest, registered: Mapping[str, Any]) -> dict[str
             have, want = sorted(have or []), sorted(want or [])
         if have != want:
             changes[key] = wanted.get(key)
+    if manifest.dates is not None:
+        changes.pop("schedule", None)
+    else:
+        changes.pop("dates", None)
     # Exactly one of entrypoint/runner is set; send only the one that defines it.
     if "entrypoint" in changes and wanted.get("entrypoint") is None:
         changes.pop("entrypoint")

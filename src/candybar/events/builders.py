@@ -16,8 +16,11 @@ from .envelope import (
     CandybarCompletedEvent,
     CandybarCreatedData,
     CandybarCreatedEvent,
+    CandybarDeletedData,
+    CandybarDeletedEvent,
     CandybarFailedData,
     CandybarFailedEvent,
+    CandybarFiniteCreatedData,
     CandybarInvokeCommand,
     CandybarInvokeData,
     CandybarInvokedData,
@@ -87,7 +90,8 @@ def build_candybar_created(
     name: str,
     description: str,
     tags: list[str],
-    schedule: str,
+    schedule: str | None = None,
+    dates: list[str] | None = None,
     noise: bool = False,
     timezone: str = "UTC",
     enabled: bool = True,
@@ -96,23 +100,43 @@ def build_candybar_created(
 ) -> CandybarCreatedEvent:
     eid = uuid4()
     corr = correlationid or eid
+    if (schedule is None) == (dates is None):
+        raise ValueError("define exactly one of schedule and dates")
+    revision = 2 if dates is not None else 1
     return CandybarCreatedEvent(
         id=eid,
         subject=voc.subject_for(voc.TYPE_CANDYBAR_CREATED, "event"),
-        dataschema=voc.dataschema_for(voc.TYPE_CANDYBAR_CREATED),
-        schemaref=voc.schemaref_for(voc.TYPE_CANDYBAR_CREATED),
+        dataschema=voc.dataschema_for(voc.TYPE_CANDYBAR_CREATED, revision),
+        schemaref=voc.schemaref_for(voc.TYPE_CANDYBAR_CREATED, revision),
         correlationid=corr,
         causationid=causationid,
         ordering_key=voc.candybar_ordering_key(candybar_id),
-        data=CandybarCreatedData(
+        data=(CandybarFiniteCreatedData if dates is not None else CandybarCreatedData)(
             candybar_id=candybar_id,
             name=name,
             description=description,
             tags=tags,
-            schedule=schedule,
+            **({"dates": dates} if dates is not None else {"schedule": schedule}),
             timezone=timezone,
             noise=noise,
             enabled=enabled,
+        ),
+    )
+
+
+def build_candybar_deleted(
+    *, candybar_id: UUID, name: str, deleted_at: datetime, reason: str,
+    last_invocation_id: UUID | None, event_id: UUID | None = None,
+) -> CandybarDeletedEvent:
+    eid = event_id or uuid4()
+    return CandybarDeletedEvent(
+        id=eid, correlationid=eid, subject=voc.subject_for(voc.TYPE_CANDYBAR_DELETED, "event"),
+        dataschema=voc.dataschema_for(voc.TYPE_CANDYBAR_DELETED),
+        schemaref=voc.schemaref_for(voc.TYPE_CANDYBAR_DELETED),
+        ordering_key=voc.candybar_ordering_key(candybar_id),
+        data=CandybarDeletedData(
+            candybar_id=candybar_id, name=name, deleted_at=deleted_at,
+            reason=reason, last_invocation_id=last_invocation_id,
         ),
     )
 

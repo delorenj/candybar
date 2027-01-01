@@ -23,6 +23,7 @@ from pydantic import (
 )
 
 from . import vocabulary as voc
+from .finite_contract import assert_cron_invariants
 
 CandybarName = Annotated[str, StringConstraints(pattern=voc.CANDYBAR_NAME_RE.pattern)]
 TickId = Annotated[str, StringConstraints(pattern=voc.TICK_ID_RE.pattern)]
@@ -84,9 +85,10 @@ class Envelope(BaseModel):
             raise ValueError(
                 f"subject {self.subject!r} != derived {expected_subject!r} for kind {self.kind!r}"
             )
-        if self.dataschema != voc.dataschema_for(self.type):
+        revision = getattr(self.data, "schema_version", 1) if self.type == voc.TYPE_CANDYBAR_CREATED else 1
+        if self.dataschema != voc.dataschema_for(self.type, revision):
             raise ValueError(f"dataschema does not match type {self.type!r}")
-        if self.schemaref != voc.schemaref_for(self.type):
+        if self.schemaref != voc.schemaref_for(self.type, revision):
             raise ValueError(f"schemaref does not match type {self.type!r}")
         return self
 
@@ -96,6 +98,11 @@ class EventEnvelope(Envelope):
 
     kind: Literal["event"] = "event"
     ordering_key: NonBlank
+
+    @model_validator(mode="after")
+    def _finite_semantics(self):
+        assert_cron_invariants(self.model_dump(mode="json"))
+        return self
 
 
 class CommandEnvelope(Envelope):
@@ -119,6 +126,7 @@ class TickFiredData(BaseModel):
 
 
 class CandybarCreatedData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     schema_version: Literal[1] = 1
     candybar_id: UUID
     name: CandybarName
@@ -133,6 +141,31 @@ class CandybarCreatedData(BaseModel):
     # candybar before it retires the native scheduler. Additive: absent on
     # facts published before it existed, which read as enabled.
     enabled: bool = True
+
+
+class CandybarFiniteCreatedData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[2] = 2
+    candybar_id: UUID
+    name: CandybarName
+    description: str
+    tags: list[NonBlank]
+    dates: list[NonBlank] = Field(min_length=1)
+    timezone: NonBlank
+    noise: bool = False
+    enabled: bool = True
+
+
+class CandybarDeletedData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    candybar_id: UUID
+    name: CandybarName
+    deleted_at: AwareDatetime
+    reason: Literal["manual", "schedule_exhausted"]
+    last_invocation_id: UUID | None
 
 
 class CandybarUpdatedData(BaseModel):
@@ -241,7 +274,12 @@ class TickFiredEvent(EventEnvelope):
 
 class CandybarCreatedEvent(EventEnvelope):
     type: Literal["bloodbank.cron.candybar.created"] = voc.TYPE_CANDYBAR_CREATED  # type: ignore[assignment]
-    data: CandybarCreatedData
+    data: Annotated[CandybarCreatedData | CandybarFiniteCreatedData, Field(discriminator="schema_version")]
+
+
+class CandybarDeletedEvent(EventEnvelope):
+    type: Literal["bloodbank.cron.candybar.deleted"] = "bloodbank.cron.candybar.deleted"
+    data: CandybarDeletedData
 
 
 class CandybarUpdatedEvent(EventEnvelope):

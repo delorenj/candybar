@@ -134,6 +134,7 @@ def create(
     description: Annotated[str | None, typer.Option("--description", help="What it does.")] = None,
     tags: Annotated[str | None, typer.Option("--tags", help="Comma-separated tags.")] = None,
     schedule: Annotated[str | None, typer.Option("--schedule", help="5-field cron, e.g. '0 3 * * *'.")] = None,
+    dates: Annotated[list[str] | None, typer.Option("--date", help="Finite local minute; repeat for a date list (with --no-tui).")] = None,
     timezone: Annotated[
         str | None, typer.Option("--timezone", help="IANA zone the cron is read in (default: this host's zone).")
     ] = None,
@@ -166,6 +167,8 @@ def create(
     in .candybar.toml with --project-file), so `candybar register` there picks
     it up. Outside a project it is ./<name>.candybar.toml. (Alias: `candybar new`.)
     """
+    if dates is not None and (schedule is not None or not no_tui):
+        raise _fail("--date requires --no-tui and cannot be combined with --schedule")
     if out is not None and project_file:
         raise _fail("--out and --project-file are mutually exclusive")
     runner = _runner_flags(exec_, systemd, hermes, n8n, entrypoint)
@@ -183,7 +186,7 @@ def create(
     project = find_project()
 
     if no_tui:
-        result = _from_flags(answers, project, out, project_file, force)
+        result = _from_flags(answers, project, out, project_file, force, dates=dates)
     else:
         result = _from_wizard(answers, project, out, project_file, force)
         register = register or result.register
@@ -214,12 +217,12 @@ def _plan(spec: dict, dest: Path, project: Project | None, overwrite: bool) -> P
 
 
 def _from_flags(
-    a: Answers, project: Project | None, out: Path | None, project_file: bool, force: bool
+    a: Answers, project: Project | None, out: Path | None, project_file: bool, force: bool, *, dates: list[str] | None = None
 ) -> CreateResult:
     missing = []
     if not a.name:
         missing.append("--name")
-    if not a.schedule:
+    if not a.schedule and dates is None:
         missing.append("--schedule")
     if not a.kind:
         missing.append("a runner (--exec, --systemd, --hermes, --n8n or --entrypoint)")
@@ -227,13 +230,16 @@ def _from_flags(
         raise _fail("missing: " + ", ".join(missing) + " (or run without --no-tui for the wizard)")
     if not a.timezone:
         a.timezone = host_timezone()
-    for problem in (name_error(a.name), schedule_error(a.schedule), timezone_error(a.timezone)):
+    for problem in (name_error(a.name), schedule_error(a.schedule) if dates is None else None, timezone_error(a.timezone)):
         if problem:
             raise _fail(problem)
-    if not next_fires(a.schedule, a.timezone, count=1):
+    if dates is None and not next_fires(a.schedule, a.timezone, count=1):
         typer.echo(f"warning: {a.schedule!r} never fires (no such date); writing it anyway", err=True)
     try:
         spec = build_spec(a)
+        if dates is not None:
+            spec.pop("schedule")
+            spec["dates"] = dates
     except SpecError as exc:
         raise _fail(str(exc)) from exc
     problem = script_problem(a, project.root if project is not None else Path.cwd())

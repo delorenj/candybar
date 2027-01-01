@@ -84,6 +84,14 @@ candybar register ./my-job
 
 A working example lives in [`examples/hello`](examples/hello).
 
+The manifest may instead use `dates = ["2099-01-01T09:00"]` with an IANA
+`timezone`; omit `schedule` entirely. Dates must be future, unique,
+minute-aligned local wall times with no DST gap/fold ambiguity. Registration
+and the schedule union are parsed by Candybar, not this execution-only SDK.
+The SDK's invocation/result protocol is unchanged: a finite scheduled run
+still has `trigger="scheduled"` and a UTC `tick_id`; manual runs consume no
+date. The registry retains UUID history after a finite schedule exhausts.
+
 ## Unit-test your handler
 
 Calling the decorated object with a `Context` calls your function directly:

@@ -409,5 +409,5 @@ def test_patch_publishes_before_the_row_write(rig: Rig, monkeypatch: Any) -> Non
 
 
 def test_method_not_allowed_on_definitions_is_problem_json(rig: Rig) -> None:
-    resp = rig.client().delete(f"/candybars/{uuid4()}")
+    resp = rig.client().put(f"/candybars/{uuid4()}")
     assert resp.status_code == 405 and resp.headers["content-type"] == PROBLEM

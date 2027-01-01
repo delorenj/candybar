@@ -25,6 +25,12 @@ from nats.js.errors import NotFoundError
 from ..attribution import resolve_origin
 from ..bus import NatsEventSink, connect_nats, nats_url
 from ..dispatcher.schedule import SkipSet, group_skips, widen_skip_window
+from ..registry.finite import (
+    known_deleted,
+    lock_definition,
+    release_invoke,
+    settle_occurrence,
+)
 from ..registry.models import Invocation
 from ..registry.schema_guard import SchemaGate, guard_enabled, own_head
 from ..registry.store import (
@@ -182,7 +188,19 @@ async def _run_executor(stop: asyncio.Event) -> None:
             """AD-20 overlap probe for systemd runners (None: cannot tell)."""
             return await systemd_unit_busy(SystemdHost.from_env(), unit)
 
+        async def deleted(candybar_id):
+            async with session_scope(engine) as session:
+                return await known_deleted(session, candybar_id)
+
+        async def settle_skip(candybar_id, fire, reason, key):
+            async with session_scope(engine) as session:
+                row = await lock_definition(session, candybar_id)
+                await release_invoke(session, candybar_id, key, locked=True)
+                if row is not None and row.enabled and fire is not None and reason != "disabled":
+                    await settle_occurrence(session, candybar_id, fire, reason)
+
         executor = Executor(
+            deleted=deleted, settle_skip=settle_skip,
             by_key=by_key,
             entrypoint=entrypoint,
             record=record,

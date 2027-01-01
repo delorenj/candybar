@@ -21,6 +21,8 @@ from typing import Protocol
 from uuid import UUID
 
 from ..registry.models import SKIP_OCCURRENCE, SKIP_REST_OF_DAY
+from ..schedules import ScheduleStrategy
+from ..timezones import resolve_timezone
 from .firetimes import (
     END_OF_TIME,
     ONE_DAY,
@@ -122,6 +124,8 @@ def widen_skip_window(start: datetime, end: datetime | None) -> tuple[datetime, 
 
 def matches_tick(schedule: str, minute: datetime, tz: tzinfo = UTC) -> bool:
     """Whether the cron, read as wall time in `tz`, fires at the UTC tick minute."""
+    if isinstance(schedule, ScheduleStrategy):
+        return schedule.matches(minute)
     require_utc_minute(minute)
     require_five_fields(schedule)
     return next(fire_times(schedule, tz, minute, minute + ONE_MINUTE), None) is not None
@@ -145,6 +149,11 @@ def previous_fire(
     tick. Fires covered by `skips` are walked past (a finite set, so the walk
     terminates).
     """
+    if isinstance(schedule, ScheduleStrategy):
+        fire = schedule.previous(before)
+        while fire is not None and skips.covers(fire):
+            fire = schedule.previous(fire)
+        return fire
     require_utc_minute(before)
     require_five_fields(schedule)
     return last_fire_before(schedule, tz, before, accept=lambda fire: not skips.covers(fire))
@@ -161,8 +170,8 @@ def fires_between(
     """Non-skipped fire times `start <= t < end`, ascending (UTC minute bounds)."""
     require_utc_minute(start, "window start")
     require_utc_minute(end, "window end")
-    require_five_fields(schedule)
-    for fire in fire_times(schedule, tz, start, end):
+    source = schedule.between(start, end) if isinstance(schedule, ScheduleStrategy) else fire_times(schedule, tz, start, end)
+    for fire in source:
         if not skips.covers(fire):
             yield fire
 
@@ -182,6 +191,11 @@ def next_fire(
     schedule). Occurrence skips are stepped past one by one.
     """
     require_utc_minute(at, "from minute")
+    if isinstance(schedule, ScheduleStrategy):
+        if schedule.finite:
+            return next((fire for fire in schedule.between(at, END_OF_TIME) if not skips.covers(fire)), None)
+        tz = resolve_timezone(schedule.timezone)
+        schedule = schedule.schedule
     require_five_fields(schedule)
     start = at
     while True:

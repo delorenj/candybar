@@ -18,6 +18,7 @@ import nats
 import nats.errors
 
 from .events.envelope import Envelope
+from .events.finite_contract import assert_cron_invariants
 
 NATS_URL_ENV = "NATS_URL"
 DEFAULT_NATS_URL = "nats://localhost:4222"
@@ -91,6 +92,7 @@ class NatsEventSink:
         self._js = nc.jetstream()
 
     async def publish(self, event: Envelope) -> None:
+        assert_cron_invariants(event.model_dump(mode="json"))
         await self._js.publish(
             event.subject,
             event.model_dump_json().encode(),

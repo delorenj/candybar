@@ -85,6 +85,7 @@ from ..registry import (
     upsert_profile,
     uuid7,
 )
+from ..registry.finite import known_deleted
 from .context import ContextBundle, build_context, fence, git_root, protection, redact
 from .jev import Classification, Jev, JevError, classify_project_async
 from .model import (
@@ -352,9 +353,13 @@ class Steward:
             async with self._session() as session:
                 task = await get_steward_task(session, task_id)
                 status = task.status if task is not None else None
+                deleted = await known_deleted(session, command.data.candybar_id) if task is None else False
         except Exception as exc:  # noqa: BLE001  (a registry blip: redeliver later)
             log.warning("steward: registry read for task %s failed (%s); retrying", task_id, exc)
             await msg.nak(delay=10)
+            return
+        if deleted:
+            await msg.ack()
             return
         if task_id in self._pending:
             # An earlier terminal write failed: retry exactly that write.

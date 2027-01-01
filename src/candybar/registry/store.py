@@ -35,8 +35,16 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engin
 
 from ..costs import window_days as cost_window_days
 from ..runners import runner_label
+from ..schedules import ScheduleStrategy
 from ..text import scrub_optional
 from ..timezones import DEFAULT_TIMEZONE, resolve_timezone
+from .finite import (
+    claim_occurrence,
+    lock_definition,
+    release_invoke,
+    replace_dates,
+    settle_occurrence,
+)
 from .ids import uuid7
 from .manifest import CandybarManifest
 from .models import (
@@ -46,6 +54,7 @@ from .models import (
     Candybar,
     CandybarCost,
     CandybarProfile,
+    CandybarRecord,
     DispatchCursor,
     Invocation,
     Skip,
@@ -118,7 +127,7 @@ async def name_taken(session: AsyncSession, name: str) -> bool:
 class ScheduleEntry:
     id: UUID
     name: str
-    schedule: str
+    schedule: str | None
     # Fires before registration are never "missed" (Story 2.2). None = unknown:
     # no floor beyond the dispatcher cursor.
     created_at: datetime | None = None
@@ -126,6 +135,12 @@ class ScheduleEntry:
     # resolves raises TimezoneError from `tz`: the dispatcher skips that one
     # candybar rather than fire it at the wrong hour.
     timezone: str = DEFAULT_TIMEZONE
+
+    dates: tuple[str, ...] | None = None
+
+    @property
+    def strategy(self):
+        return ScheduleStrategy.of(self)
 
     @property
     def tz(self) -> tzinfo:
@@ -145,13 +160,15 @@ async def list_schedules(session: AsyncSession) -> list[ScheduleEntry]:
             Candybar.schedule,
             Candybar.created_at,
             Candybar.timezone,
+            Candybar.dates,
         ).where(Candybar.enabled.is_(True))
     )
     return [
         ScheduleEntry(
-            id=id, name=name, schedule=schedule, created_at=created_at, timezone=timezone
+            id=id, name=name, schedule=schedule, created_at=created_at, timezone=timezone,
+            dates=tuple(dates) if dates is not None else None
         )
-        for id, name, schedule, created_at, timezone in result
+        for id, name, schedule, created_at, timezone, dates in result
     ]
 
 
@@ -234,7 +251,8 @@ async def add_occurrence_skip(
     inert. Raises UnknownCandybarError and ValueError (naive/off-minute time).
     """
     _require_tick_minute(fire_time, "fire_time")
-    if await session.get(Candybar, candybar_id) is None:
+    active = await lock_definition(session, candybar_id)
+    if active is None:
         raise UnknownCandybarError(str(candybar_id))
     skip_id = occurrence_skip_id(candybar_id, fire_time)
     stmt = (
@@ -258,6 +276,8 @@ async def add_occurrence_skip(
             raise UnknownCandybarError(str(candybar_id)) from exc
         raise
     row = await session.get(Skip, skip_id, populate_existing=True)
+    if active.dates is not None:
+        await settle_occurrence(session, candybar_id, fire_time, SKIP_OCCURRENCE)
     return _skip_entry(row), created
 
 
@@ -302,7 +322,8 @@ async def add_rest_of_day_skip(
     UnknownCandybarError and ValueError (a non-`date` day, incl. `datetime`).
     """
     _require_date(day)
-    if await session.get(Candybar, candybar_id) is None:
+    active = await lock_definition(session, candybar_id)
+    if active is None:
         raise UnknownCandybarError(str(candybar_id))
     skip_id = rest_of_day_skip_id(candybar_id, day)
     stmt = (
@@ -326,6 +347,10 @@ async def add_rest_of_day_skip(
             raise UnknownCandybarError(str(candybar_id)) from exc
         raise
     row = await session.get(Skip, skip_id, populate_existing=True)
+    if active.dates is not None:
+        for fire in ScheduleStrategy.of(active).instants:
+            if fire.astimezone(resolve_timezone(active.timezone)).date() == day:
+                await settle_occurrence(session, candybar_id, fire, SKIP_REST_OF_DAY)
     return _skip_entry(row), created
 
 
@@ -368,12 +393,17 @@ async def insert_candybar(
     API publishes `candybar.created` carrying it BEFORE the row commits).
     """
     now = datetime.now(UTC)
+    manifest.require_future(now)
+    identity = candybar_id or uuid7()
+    session.add(CandybarRecord(id=identity, name=manifest.name, created_at=now))
+    await session.flush()
     row = Candybar(
-        id=candybar_id or uuid7(),
+        id=identity,
         name=manifest.name,
         description=manifest.description,
         tags=list(manifest.tags),
         schedule=manifest.schedule,
+        dates=manifest.dates,
         timezone=manifest.timezone,
         entrypoint=manifest.entrypoint_label,
         runner=dict(manifest.runner) if manifest.runner is not None else None,
@@ -392,6 +422,9 @@ async def insert_candybar(
         if "candybars_name_key" in str(exc):
             raise DuplicateNameError(manifest.name) from exc
         raise  # a different constraint fired — never misreport it as a name clash
+    if manifest.dates is not None:
+        await replace_dates(session, row, ScheduleStrategy.of(manifest), now=now, newly_supplied=True)
+        await session.flush()
     return row
 
 
@@ -413,7 +446,7 @@ async def lock_candybar(session: AsyncSession, candybar_id: UUID) -> Candybar | 
     diffs against the row the previous one committed, so `updated.changes`
     never reports a stale before-image.
     """
-    return await session.get(Candybar, candybar_id, with_for_update=True, populate_existing=True)
+    return await lock_definition(session, candybar_id)
 
 
 async def lock_noise_batch(session: AsyncSession, ids: Collection[UUID]) -> list[Candybar]:
@@ -446,6 +479,7 @@ UPDATABLE_FIELDS = (
     "description",
     "tags",
     "schedule",
+    "dates",
     "timezone",
     "entrypoint",
     "runner",
@@ -466,6 +500,18 @@ async def update_candybar(
     unknown = set(changes) - set(UPDATABLE_FIELDS)
     if unknown:
         raise ValueError(f"not updatable: {sorted(unknown)}")
+    if any(k in changes for k in ("schedule", "dates", "timezone")):
+        wanted = ScheduleStrategy(
+            schedule=changes.get("schedule", row.schedule) if "dates" not in changes else None,
+            dates=tuple(changes.get("dates", row.dates) or ()) if (
+                changes.get("dates", row.dates) is not None and "schedule" not in changes
+            ) else None,
+            timezone=changes.get("timezone", row.timezone),
+        )
+        retained = await replace_dates(session, row, wanted, now=datetime.now(UTC),
+                                       newly_supplied=("dates" in changes or "timezone" in changes))
+        changes = {**changes, "schedule": retained.schedule,
+                   "dates": list(retained.dates) if retained.dates is not None else None}
     for field_name, value in changes.items():
         setattr(row, field_name, list(value) if field_name == "tags" else value)  # type: ignore[arg-type]
     if changes.get("runner") is not None:
@@ -519,12 +565,12 @@ async def get_fire_context(session: AsyncSession, candybar_id: UUID) -> tuple[st
     None when the candybar is unknown (deleted between dispatch and execution).
     """
     result = await session.execute(
-        select(Candybar.schedule, Candybar.timezone).where(Candybar.id == candybar_id)
+        select(Candybar.schedule, Candybar.timezone, Candybar.dates).where(Candybar.id == candybar_id)
     )
     row = result.first()
     if row is None:
         return None
-    return row.schedule, row.timezone
+    return (ScheduleStrategy(schedule=row.schedule, dates=tuple(row.dates), timezone=row.timezone) if row.dates is not None else row.schedule, row.timezone)
 
 
 async def invocation_by_key(session: AsyncSession, idempotency_key: str) -> Invocation | None:
@@ -670,6 +716,15 @@ async def claim_invocation(
     candybar.
     """
     now = datetime.now(UTC)
+    row = await lock_definition(session, claim.candybar_id)
+    if row is None:
+        raise UnknownCandybarError(str(claim.candybar_id))
+    if row.dates is not None and claim.trigger != "manual":
+        if claim.tick_id is None:
+            raise ValueError("finite scheduled claim requires tick_id")
+        fire = datetime.fromtimestamp(int(claim.tick_id.removeprefix("tick:")) * 60, UTC)
+        await claim_occurrence(session, row, fire, claim.invocation_id, now)
+    await release_invoke(session, claim.candybar_id, claim.idempotency_key, locked=True)
     await _bump_counters(session, claim.candybar_id, invoked=1, successful=0, now=now)
     # The counter update locks the registration row until commit. All fresh
     # claims serialize on that row, including after a connection is lost.
@@ -761,6 +816,11 @@ async def record_terminal_invocation(session: AsyncSession, record: TerminalInvo
     make the write fail (scrub_text).
     """
     now = datetime.now(UTC)
+    await lock_definition(session, record.candybar_id)
+    if record.trigger != "manual" and record.tick_id is not None:
+        fire = datetime.fromtimestamp(int(record.tick_id.removeprefix("tick:")) * 60, UTC)
+        await settle_occurrence(session, record.candybar_id, fire, record.result,
+                                invocation_id=record.invocation_id, now=now)
     error_message = scrub_optional(record.error_message)
     stderr_tail = scrub_optional(record.stderr_tail)
     successful = 1 if record.result == "success" else 0
@@ -1013,6 +1073,8 @@ async def insert_steward_task(
     Raises DuplicateActiveTaskError when the (candybar, action) already has a
     queued or running task, and UnknownCandybarError for an unknown candybar.
     """
+    if await lock_definition(session, candybar_id) is None:
+        raise UnknownCandybarError(str(candybar_id))
     row = StewardTask(
         id=task_id,
         candybar_id=candybar_id,

@@ -21,6 +21,7 @@ ENTITY_STEWARD_TASK = "steward_task"
 
 ACTION_FIRED = "fired"
 ACTION_CREATED = "created"
+ACTION_DELETED = "deleted"
 ACTION_UPDATED = "updated"
 ACTION_INVOKED = "invoked"
 ACTION_COMPLETED = "completed"
@@ -33,6 +34,7 @@ ACTION_STEWARD = "steward"  # imperative: "steward this candybar" (the steward c
 
 TYPE_TICK_FIRED = f"bloodbank.{DOMAIN}.{ENTITY_TICK}.{ACTION_FIRED}"
 TYPE_CANDYBAR_CREATED = f"bloodbank.{DOMAIN}.{ENTITY_CANDYBAR}.{ACTION_CREATED}"
+TYPE_CANDYBAR_DELETED = f"bloodbank.{DOMAIN}.{ENTITY_CANDYBAR}.{ACTION_DELETED}"
 TYPE_CANDYBAR_UPDATED = f"bloodbank.{DOMAIN}.{ENTITY_CANDYBAR}.{ACTION_UPDATED}"
 TYPE_CANDYBAR_INVOKED = f"bloodbank.{DOMAIN}.{ENTITY_CANDYBAR}.{ACTION_INVOKED}"
 TYPE_CANDYBAR_COMPLETED = f"bloodbank.{DOMAIN}.{ENTITY_CANDYBAR}.{ACTION_COMPLETED}"
@@ -49,6 +51,7 @@ EVENT_TYPES: frozenset[str] = frozenset(
     {
         TYPE_TICK_FIRED,
         TYPE_CANDYBAR_CREATED,
+        TYPE_CANDYBAR_DELETED,
         TYPE_CANDYBAR_UPDATED,
         TYPE_CANDYBAR_INVOKED,
         TYPE_CANDYBAR_COMPLETED,
@@ -68,6 +71,7 @@ EVENT_ACTIONS: frozenset[str] = frozenset(
     {
         ACTION_FIRED,
         ACTION_CREATED,
+        ACTION_DELETED,
         ACTION_UPDATED,
         ACTION_INVOKED,
         ACTION_COMPLETED,
@@ -109,16 +113,16 @@ def subject_for(type_: str, kind: str) -> str:
     return ".".join(["bloodbank", marker, *tokens[1:]])
 
 
-def schemaref_for(type_: str) -> str:
+def schemaref_for(type_: str, revision: int = 1) -> str:
     """Short schema reference (§13): '<type>.v1'."""
     type_tokens(type_)
-    return f"{type_}.v1"
+    return f"{type_}.v{revision}"
 
 
-def dataschema_for(type_: str) -> str:
+def dataschema_for(type_: str, revision: int = 1) -> str:
     """Apicurio registry URI (§13): 'apicurio://holyfields/<type>/versions/1'."""
     type_tokens(type_)
-    return f"apicurio://holyfields/{type_}/versions/1"
+    return f"apicurio://holyfields/{type_}/versions/{revision}"
 
 
 def action_of(type_: str) -> str:

@@ -29,7 +29,6 @@ from zoneinfo import ZoneInfo
 import typer
 
 from candybar.cli.costview import cost_cell, cost_lines, dimension_cell
-from candybar.dispatcher.firetimes import fire_times
 from candybar.migration.client import INVOCATIONS_PAGE, ApiError, CandybarApi
 from candybar.project import (
     CandybarDef,
@@ -42,6 +41,7 @@ from candybar.project import (
     project_at,
     project_of_tags,
 )
+from candybar.schedules import ScheduleStrategy
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -55,6 +55,11 @@ STREAM_RETRY_S = 3.0
 PENDING_GRACE = timedelta(minutes=15)
 # `skip` checks at most this many upcoming fires for an unskipped one.
 NEXT_FIRE_CANDIDATES = 50
+
+
+def _schedule_text(row):
+    return ScheduleStrategy(schedule=row.get("schedule"), dates=tuple(row["dates"]) if "dates" in row else None,
+                            timezone=row.get("timezone", "UTC")).display()
 
 
 def _now() -> datetime:
@@ -268,7 +273,7 @@ def _ls_registry(
     rows = [
         [
             c["name"],
-            c["schedule"],
+            _schedule_text(c),
             c.get("timezone", "UTC"),
             _flags(c),
             cost_cell(c.get("cost")),
@@ -352,7 +357,7 @@ def _ls_project(
         entries.append(
             {"name": d.name, "state": state, "sync": sync, "drift": fields, "source": source,
              "table": table, "definition": manifest.model_dump(mode="json"), "registered": row,
-             "schedule": manifest.schedule, "tz": manifest.timezone}
+             "schedule": ScheduleStrategy.of(manifest).display(), "tz": manifest.timezone}
         )
     local_names = {d.name for d in loaded.defs}
     for row in sorted(rows or [], key=lambda r: r["name"]):
@@ -365,7 +370,7 @@ def _ls_project(
         entries.append(
             {"name": row["name"], "state": _registry_state(row), "sync": "orphan", "drift": [],
              "source": "-", "table": None, "definition": None, "registered": row,
-             "schedule": row["schedule"], "tz": row.get("timezone", "UTC")}
+             "schedule": _schedule_text(row), "tz": row.get("timezone", "UTC")}
         )
     entries.sort(key=lambda e: e["name"])
     if as_json:
@@ -635,7 +640,7 @@ def show(
         ("name", detail["name"]),
         ("id", detail["id"]),
         ("description", detail.get("description") or "-"),
-        ("schedule", f"{detail['schedule']}  ({detail.get('timezone', 'UTC')})"),
+        ("schedule", f"{_schedule_text(detail)}  ({detail.get('timezone', 'UTC')})"),
         (
             "state",
             "archived"
@@ -716,7 +721,7 @@ def cost(
         [
             cost_cell(e["cost"]),
             e["name"],
-            e["schedule"],
+            _schedule_text(e),
             str(e["cost"]["runs"]),
             *[dimension_cell(e["cost"], d) for d in ("cpu", "gpu", "memory", "tokens", "usd")],
         ]
@@ -764,7 +769,7 @@ def next_(as_json: JsonOption = False) -> None:
         _print_json(row)
         return
     noise = "  [noise]" if row.get("noise") else ""
-    typer.echo(f"{row['name']}  {_when(row['fireTime'], _now())}  {row['schedule']}{noise}")
+    typer.echo(f"{row['name']}  {_when(row['fireTime'], _now())}  {_schedule_text(row)}{noise}")
 
 
 def schedule(
@@ -802,7 +807,7 @@ def schedule(
     table = []
     for row in rows:
         marker = ">" if row["state"] == "current" else " "
-        table.append([marker, _when(row["fireTime"], now), row["name"], _row_state(row, now), row["schedule"]])
+        table.append([marker, _when(row["fireTime"], now), row["name"], _row_state(row, now), _schedule_text(row)])
     _table([" ", "FIRE", "NAME", "STATE", "SCHEDULE"], table)
     typer.echo(f"{len(rows)} fires")
 
@@ -815,7 +820,10 @@ def history(
 ) -> None:
     """A candybar's recorded runs, newest first, with their measures."""
     api = _api()
-    candybar = _resolve(api, ref)
+    try:
+        candybar = {"id": str(UUID(ref))}
+    except ValueError:
+        candybar = _resolve(api, ref)
     try:
         # --failed filters client-side, so read the API's whole page first.
         runs = api.invocations(candybar["id"], INVOCATIONS_PAGE if failed else limit)
@@ -916,8 +924,9 @@ def _next_unskipped_fire(api: CandybarApi, candybar: dict[str, Any], now: dateti
     fire cap); each candidate's skip state is one single-minute /schedule read.
     """
     start = (now + timedelta(minutes=1)).replace(second=0, microsecond=0)
-    zone = ZoneInfo(candybar.get("timezone") or "UTC")
-    candidates = fire_times(candybar["schedule"], zone, start, start + NEXT_FIRE_HORIZON)
+    strategy = ScheduleStrategy(schedule=candybar.get("schedule"), dates=tuple(candybar["dates"]) if "dates" in candybar else None,
+                                timezone=candybar.get("timezone", "UTC"))
+    candidates = strategy.between(start, start + NEXT_FIRE_HORIZON)
     for _, fire in zip(range(NEXT_FIRE_CANDIDATES), candidates, strict=False):
         rows = api.schedule(_utc_z(fire), _utc_z(fire + timedelta(minutes=1)))
         row = next(
@@ -986,6 +995,7 @@ def skip(
 def edit(
     ref: RefArgument,
     schedule_: Annotated[str | None, typer.Option("--schedule", help="New 5-field cron.")] = None,
+    dates: Annotated[list[str] | None, typer.Option("--date", help="Finite local minute (repeat for each date).")] = None,
     timezone: Annotated[str | None, typer.Option("--timezone", help="New IANA zone.")] = None,
     name: Annotated[str | None, typer.Option("--name", help="Rename.")] = None,
     description: Annotated[str | None, typer.Option("--description", help="New description.")] = None,
@@ -1008,6 +1018,8 @@ def edit(
         )
         if value is not None
     }
+    if dates is not None:
+        changes["dates"] = dates
     if tags is not None:
         changes["tags"] = [t.strip() for t in tags.split(",") if t.strip()]
     if not changes:
@@ -1189,6 +1201,20 @@ def tail(
         raise typer.Exit(code=0) from None
 
 
+def delete(ref: RefArgument) -> None:
+    """Physically delete an idle definition, retaining UUID history."""
+    api = _api()
+    try:
+        identity = str(UUID(ref))
+    except ValueError:
+        identity = _resolve(api, ref)["id"]
+    try:
+        api.delete(identity)
+    except ApiError as exc:
+        raise _fail(exc) from exc
+    typer.echo(f"deleted {identity}")
+
+
 def install(app: typer.Typer) -> None:
     """Register the control commands on the root CLI."""
     app.command("ls")(ls)
@@ -1198,6 +1224,7 @@ def install(app: typer.Typer) -> None:
     app.command("next")(next_)
     app.command("schedule")(schedule)
     app.command("history")(history)
+    app.command("delete")(delete)
     app.command("pause")(pause)
     app.command("resume")(resume)
     app.command("archive")(archive)

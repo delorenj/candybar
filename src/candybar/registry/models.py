@@ -16,6 +16,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
+    CheckConstraint,
     DateTime,
     Double,
     ForeignKey,
@@ -48,14 +49,65 @@ class Base(DeclarativeBase):
     pass
 
 
+class CandybarRecord(Base):
+    """Retained UUID identity; never deleted with the active definition."""
+
+    __tablename__ = "candybar_records"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    name: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CandybarOccurrence(Base):
+    __tablename__ = "candybar_occurrences"
+
+    candybar_id: Mapped[UUID] = mapped_column(ForeignKey("candybar_records.id"), primary_key=True)
+    fire_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    local_date: Mapped[str] = mapped_column(Text, nullable=False)
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    invocation_id: Mapped[UUID | None] = mapped_column()
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    disposition: Mapped[str | None] = mapped_column(Text)
+    # Replaced, unclaimed future dates remain historical evidence, but are
+    # not members of the current finite definition's exhaustion set.
+    listed: Mapped[bool] = mapped_column(default=True, nullable=False)
+
+    __table_args__ = (CheckConstraint("(settled_at IS NULL) = (disposition IS NULL)", name="occurrence_terminal"),)
+
+
+class CandybarDeletionOutbox(Base):
+    __tablename__ = "candybar_deletion_outbox"
+
+    event_id: Mapped[UUID] = mapped_column(primary_key=True)
+    candybar_id: Mapped[UUID] = mapped_column(
+        ForeignKey("candybar_records.id"), nullable=False, unique=True
+    )
+    envelope: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class PendingInvocation(Base):
+    """Accepted bus work that has not yet reached the executor's durable claim."""
+
+    __tablename__ = "candybar_pending_invocations"
+
+    idempotency_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    candybar_id: Mapped[UUID] = mapped_column(ForeignKey("candybar_records.id"), nullable=False)
+    fire_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class Candybar(Base):
     __tablename__ = "candybars"
 
-    id: Mapped[UUID] = mapped_column(primary_key=True)
+    id: Mapped[UUID] = mapped_column(ForeignKey("candybar_records.id"), primary_key=True)
     name: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     tags: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
-    schedule: Mapped[str] = mapped_column(Text, nullable=False)
+    schedule: Mapped[str | None] = mapped_column(Text, nullable=True)
+    dates: Mapped[list | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    finite_history: Mapped[bool] = mapped_column(default=False, server_default=false(), nullable=False)
     # IANA zone the cron is read in (Story 7.1, AD-16, migration 0005); every
     # stored and emitted timestamp stays UTC.
     timezone: Mapped[str] = mapped_column(Text, nullable=False, default="UTC", server_default="UTC")
@@ -79,13 +131,14 @@ class Candybar(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
+    __table_args__ = (CheckConstraint("(schedule IS NULL) <> (dates IS NULL)", name="candybars_schedule_union"),)
 
 class Invocation(Base):
     __tablename__ = "invocations"
 
     # id IS the invocation_id carried by the invoke command / lifecycle events.
     id: Mapped[UUID] = mapped_column(primary_key=True)
-    candybar_id: Mapped[UUID] = mapped_column(nullable=False)
+    candybar_id: Mapped[UUID] = mapped_column(ForeignKey("candybar_records.id"), nullable=False)
     trigger: Mapped[str] = mapped_column(Text, nullable=False)
     tick_id: Mapped[str | None] = mapped_column(Text)
     idempotency_key: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
@@ -121,7 +174,7 @@ class Skip(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
     candybar_id: Mapped[UUID] = mapped_column(
-        ForeignKey("candybars.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("candybar_records.id"), nullable=False
     )
     kind: Mapped[str] = mapped_column(Text, nullable=False)  # one of SKIP_KINDS
     # `occurrence`: the suppressed UTC fire minute.
@@ -178,7 +231,7 @@ class StewardTask(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
     candybar_id: Mapped[UUID] = mapped_column(
-        ForeignKey("candybars.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("candybar_records.id"), nullable=False
     )
     action: Mapped[str] = mapped_column(Text, nullable=False)  # one of STEWARD_ACTIONS
     status: Mapped[str] = mapped_column(Text, nullable=False)  # one of STEWARD_STATUSES
@@ -234,6 +287,10 @@ class CandybarCost(Base):
 
 # Names the sole-writer guard and migration agree on.
 TABLES = (
+    "candybar_records",
+    "candybar_occurrences",
+    "candybar_deletion_outbox",
+    "candybar_pending_invocations",
     "candybars",
     "invocations",
     "skips",

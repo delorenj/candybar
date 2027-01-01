@@ -65,6 +65,9 @@ cmd history help="A candybar's recorded runs, newest first, with their measures.
     flag --json help="Print the raw API JSON."
     arg <ref> help="Candybar name or registry id."
 }
+cmd delete help="Physically delete an idle definition, retaining UUID history." {
+    arg <ref> help="Candybar name or registry id."
+}
 cmd pause help="Stop scheduling a candybar (it stays registered; `run` still works)." {
     arg <ref> help="Candybar name or registry id."
 }
@@ -90,6 +93,9 @@ cmd skip help="Skip the next fire (default), one fire (--at), or a whole day (--
 cmd edit help="Change a candybar's definition (the runner/entrypoint stays with `migrate` or PATCH)." {
     flag --schedule help="New 5-field cron." {
         arg <SCHEDULE>
+    }
+    flag --date help="Finite local minute (repeat for each date)." var=#true {
+        arg <DATE>
     }
     flag --timezone help="New IANA zone." {
         arg <TIMEZONE>
@@ -123,6 +129,9 @@ cmd create help="Create a candybar file: a step-by-step TUI, or flags with --no-
     }
     flag --schedule help="5-field cron, e.g. '0 3 * * *'." {
         arg <SCHEDULE>
+    }
+    flag --date help="Finite local minute; repeat for a date list (with --no-tui)." var=#true {
+        arg <DATE>
     }
     flag --timezone help="IANA zone the cron is read in (default: this host's zone)." {
         arg <TIMEZONE>

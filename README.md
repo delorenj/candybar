@@ -96,6 +96,89 @@ Invalid cron/name/timezone → `application/problem+json` (422); duplicate name 
 bus down → 503 and no row. API bind: `CANDYBAR_API_HOST`/`CANDYBAR_API_PORT`;
 CLI target: `CANDYBAR_API_URL`.
 
+### Finite date lists and physical deletion (CAND-51 candidate)
+
+A definition has exactly one schedule variant: the existing five-field
+`schedule`, or a nonempty `dates` list of exact local wall-clock minutes.
+For example, a plain manifest can contain:
+
+```toml
+[candybar]
+name = "three-checks"
+dates = ["2099-01-01T09:00", "2099-01-02T09:00", "2099-01-03T09:00"]
+timezone = "America/New_York"
+enabled = false
+[candybar.runner]
+kind = "exec"
+argv = ["/bin/true"]
+```
+
+The distant dates are documentation, not a live registration. Choose actual
+future minutes when creating a job. Dates accept `YYYY-MM-DDTHH:MM` or
+`YYYY-MM-DDTHH:MM:00`, never offsets, `Z`, fractions, or nonzero seconds.
+The whole registration is rejected if any date is past, duplicated (including
+equivalent spellings), nonexistent in its IANA zone, or ambiguous at a DST
+fold. UTC fire times are shared by dispatch, backlog handling, skips, schedule
+window/next, stream rows and CLI display; no cron expression is synthesized.
+Recurring cron retains its existing Vixie DST and catch-up behavior.
+
+```bash
+candybar create --no-tui --name three-checks --timezone America/New_York \
+  --date 2099-01-01T09:00 --date 2099-01-02T09:00 --date 2099-01-03T09:00 \
+  --exec /bin/true --disabled --print
+candybar edit three-checks --date 2099-01-04T09:00 --date 2099-01-05T09:00
+candybar delete three-checks
+candybar history <deleted-uuid>
+```
+
+The wizard remains cron-oriented; repeated `--date` is supported in
+`create --no-tui` and `edit`. POST/PATCH accept the same `dates` array.
+A supplied schedule variant replaces the other atomically; both variants or
+explicit null are invalid. Omission preserves the variant. Claimed/settled
+finite dates survive edits, and timezone changes are refused after a claim.
+Historical occurrences survive switching back to cron. A manual run never
+consumes a finite date.
+
+Finite jobs **never run late**: elapsed, unclaimed dates are durably settled
+as missed on ordinary tick recovery. Pausing retains the definition and its
+unconsumed dates; resume durably settles elapsed dates, and the next ordinary
+scheduler tick re-evaluates exhaustion.
+Publication, elapsed time and a running invocation are not completion. Only
+every listed occurrence's durable terminal disposition (success, failure,
+skip or overlap), plus no accepted/claimed invocation or active steward task,
+makes an enabled finite definition eligible for automatic deletion.
+
+`DELETE /candybars/{uuid}` physically removes an idle definition: 204 on
+success and a repeated known-deleted UUID, 404 for a never-known UUID, 409
+while accepted/claimed invocations or queued/running steward tasks exist.
+There is no force/cancel option. Archive/unarchive remain separate and
+reversible. A reused name gets a fresh UUID; invocation lookup and history by
+the deleted UUID remain available under existing retention.
+
+Migration `0012` adds retained `candybar_records`, durable
+`candybar_occurrences`, accepted invocation reservations, and a bounded
+deletion outbox. Identity-row locks serialize edits, claims, settlement and
+deletion. History-bearing FKs no longer cascade from the active definition.
+Active removal, tombstone and a stable-ID deletion envelope commit together;
+only then is the envelope published. The API attempts delivery and ordinary
+dispatcher ticks retry pending outbox entries. PubAck followed by a local
+commit failure can duplicate delivery with the **same envelope ID**:
+at least once, not exactly once. No new timer or worker clock is added.
+Downgrade refuses to discard finite/retained history or pending work.
+
+Canonical governance is Bloodbank `e03ab5c95b6ffe6c9b4f588c608a627d4ceeee4d`:
+created cron v1 is unchanged, created finite-only v2 has exact v2 handles,
+and `bloodbank.cron.candybar.deleted` v1 carries explicit nullable
+`last_invocation_id`. The semantic validator is enforced on parse and before
+NATS transport. See `schemas/README.md` for the canonical mirror layout.
+SSE emits `definition.deleted` with `candybarId`, `definition: null`, and
+`rows: []`; consumers remove that UUID's definition and rows. Delayed
+created/updated overlays cannot resurrect a tombstoned UUID.
+
+This branch is an implementation candidate, not deployment or acceptance
+evidence. Disposable tests are documented in `docs/handbacks/CAND-51.md`;
+parent-owned independent reviews and live release proof remain separate.
+
 ## Project candybars (Epic 8)
 
 A repo owns its candybars, the way mise owns tasks: one file each, many in
@@ -232,7 +315,7 @@ scripts/single_use.py cancel acme-reply
 - **Waking an agent**: `--wake SESSION_ID --wake-say "..."` also types those words, tagged `[crank]`, into the pane
   where that session is live, so it continues the work. The session has to stay open. If it is closed, or its box holds
   an unsent draft, the next fire tries again without repeating the alert.
-- **Retiring** archives the row (there is no hard delete) and removes its local file. A failed alert is retried on the
+- **Retiring** in this legacy helper archives the row and removes its local file. A failed alert is retried on the
   next fire. After `--days` (default 14) it retires with an ntfy note.
 - The check command and wake text live in `~/.local/state/candybar/single-use/`, not in a repo or the registry. An archived row keeps
   its name, so put a date in the name.

@@ -152,6 +152,7 @@ class TestVocabulary:
         assert EVENT_TYPES == {
             "bloodbank.cron.tick.fired",
             "bloodbank.cron.candybar.created",
+            "bloodbank.cron.candybar.deleted",
             "bloodbank.cron.candybar.updated",
             "bloodbank.cron.candybar.invoked",
             "bloodbank.cron.candybar.completed",
@@ -164,7 +165,7 @@ class TestVocabulary:
             "bloodbank.cron.steward_task.failed",
         }
         assert COMMAND_TYPES == {"bloodbank.cron.candybar.invoke", "bloodbank.cron.candybar.steward"}
-        assert len(ALL_TYPES) == 13
+        assert len(ALL_TYPES) == 14
 
     def test_types_match_contract_regex(self):
         pattern = re.compile(r"^bloodbank\.[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")

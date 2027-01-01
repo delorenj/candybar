@@ -1,0 +1,583 @@
+"""CAND-51 integration: only an explicitly selected disposable Postgres.
+
+Each test creates and drops its own database. Never point this suite at the
+registry: both the opt-in and a loopback candybar_test DSN are required.
+"""
+
+import asyncio
+import os
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine, select, text
+from sqlalchemy.engine import make_url
+
+from candybar.registry.finite import (
+    ActiveWorkError,
+    FiniteClaimRefused,
+    delete_definition,
+    known_deleted,
+    lock_definition,
+    occurrences,
+    publish_deletions,
+    recover_finite,
+    release_invoke,
+    reserve_invoke,
+    settle_occurrence,
+)
+from candybar.registry.manifest import CandybarManifest
+from candybar.registry.models import Candybar, CandybarDeletionOutbox, CandybarRecord
+from candybar.registry.store import (
+    InvocationClaim,
+    TerminalInvocation,
+    claim_invocation,
+    create_registry_engine,
+    insert_candybar,
+    insert_steward_task,
+    list_invocations,
+    normalize_dsn,
+    record_terminal_invocation,
+    session_scope,
+    update_candybar,
+)
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("CAND51_DISPOSABLE_PG") != "1",
+    reason="CAND51_DISPOSABLE_PG=1 and disposable loopback candybar_test DATABASE_URL required",
+)
+
+
+@pytest.fixture
+def finite_db(monkeypatch):
+    base = make_url(normalize_dsn(os.environ["DATABASE_URL"]))
+    assert base.host == "127.0.0.1" and base.database == "candybar_test"
+    database = "cand51_" + uuid4().hex
+    admin = create_engine(base, isolation_level="AUTOCOMMIT")
+    with admin.connect() as conn:
+        conn.execute(text(f'CREATE DATABASE "{database}"'))
+    url = base.set(database=database).render_as_string(hide_password=False)
+    monkeypatch.setenv("DATABASE_URL", url)
+    cfg = Config(str(Path(__file__).resolve().parents[1] / "deploy/alembic.ini"))
+    cfg.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "deploy/alembic"))
+    try:
+        command.upgrade(cfg, "head")
+        yield url
+    finally:
+        with admin.connect() as conn:
+            conn.execute(text(f'DROP DATABASE "{database}" WITH (FORCE)'))
+        admin.dispose()
+
+
+def future_minute():
+    return datetime.now(UTC).replace(second=0, microsecond=0) + timedelta(days=1)
+
+
+async def register(session, fires, *, enabled=True, name="finite"):
+    return await insert_candybar(session, CandybarManifest(
+        name=name, dates=[f.replace(tzinfo=None).isoformat(timespec="minutes") for f in fires],
+        entrypoint="/bin/true", enabled=enabled,
+    ))
+
+
+def claim(row, fire):
+    return InvocationClaim(
+        invocation_id=uuid4(), candybar_id=row.id, trigger="scheduled",
+        tick_id=f"tick:{int(fire.timestamp()) // 60}",
+        idempotency_key=f"candybar:{row.id}:tick:tick:{int(fire.timestamp()) // 60}",
+        started_at=fire,
+    )
+
+
+def test_physical_delete_tombstone_outbox_rollback_recovery_and_name_reuse(finite_db):
+    async def scenario():
+        engine = create_registry_engine(finite_db)
+        try:
+            async with session_scope(engine) as session:
+                row = await register(session, [future_minute()])
+            with pytest.raises(RuntimeError):
+                async with session_scope(engine) as session:
+                    assert await delete_definition(session, row.id)
+                    raise RuntimeError("crash before commit")
+            async with session_scope(engine) as session:
+                assert await session.get(Candybar, row.id) is not None
+                assert not await known_deleted(session, row.id)
+                assert await session.scalar(select(CandybarDeletionOutbox)) is None
+                assert await delete_definition(session, row.id)
+            async with session_scope(engine) as session:
+                assert await session.get(Candybar, row.id) is None
+                assert await known_deleted(session, row.id)
+                assert await delete_definition(session, row.id)
+                assert not await delete_definition(session, uuid4())
+                replacement = await register(session, [future_minute()])
+                assert replacement.id != row.id
+            published = []
+
+            async def accepted_then_crashed(event):
+                published.append(event.model_dump(mode="json"))
+                raise RuntimeError("PubAck observed, publisher crashed before local mark")
+
+            with pytest.raises(RuntimeError):
+                await publish_deletions(engine, accepted_then_crashed)
+
+            async def accepted(event):
+                published.append(event.model_dump(mode="json"))
+
+            assert await publish_deletions(engine, accepted) == 1
+            assert len(published) == 2 and published[0] == published[1]
+            assert await publish_deletions(engine, accepted) == 0
+        finally:
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_pause_missed_restart_and_every_settlement_required(finite_db):
+    async def scenario():
+        engine = create_registry_engine(finite_db)
+        fires = [future_minute() + timedelta(minutes=n) for n in range(3)]
+        try:
+            async with session_scope(engine) as session:
+                row = await register(session, fires, enabled=False)
+            async with session_scope(engine) as session:
+                await recover_finite(session, fires[-1] + timedelta(minutes=2))
+                assert all(o.settled_at is None for o in await occurrences(session, row.id))
+                assert await session.get(Candybar, row.id) is not None
+                active = await lock_definition(session, row.id)
+                await update_candybar(session, active, {"enabled": True})
+            # A replacement process can recover without any completion callback.
+            async with session_scope(engine) as session:
+                await recover_finite(session, fires[-1] + timedelta(minutes=2))
+            async with session_scope(engine) as session:
+                assert await session.get(Candybar, row.id) is None
+                assert [o.disposition for o in await occurrences(session, row.id)] == ["missed"] * 3
+                assert await known_deleted(session, row.id)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_claim_edit_terminal_manual_and_retained_history(finite_db):
+    async def scenario():
+        engine = create_registry_engine(finite_db)
+        first = future_minute()
+        second = first + timedelta(minutes=1)
+        try:
+            async with session_scope(engine) as session:
+                row = await register(session, [first, second])
+                run = claim(row, first)
+                await claim_invocation(session, run)
+            with pytest.raises(ActiveWorkError):
+                async with session_scope(engine) as session:
+                    await delete_definition(session, row.id)
+            with pytest.raises(FiniteClaimRefused):
+                async with session_scope(engine) as session:
+                    await claim_invocation(session, claim(row, first))
+            with pytest.raises(ValueError, match="timezone"):
+                async with session_scope(engine) as session:
+                    active = await lock_definition(session, row.id)
+                    await update_candybar(session, active, {"timezone": "America/New_York"})
+            # A skip cannot steal the running occurrence.
+            async with session_scope(engine) as session:
+                assert not await settle_occurrence(session, row.id, first, "overlap")
+                assert await settle_occurrence(session, row.id, second, "overlap")
+                await recover_finite(session, second + timedelta(minutes=1))
+                assert await session.get(Candybar, row.id) is not None
+            terminal = TerminalInvocation(
+                **{k: getattr(run, k) for k in (
+                    "invocation_id", "candybar_id", "trigger", "tick_id", "idempotency_key", "started_at",
+                )},
+                result="fail", exit_code=1, runtime_ms=1, error_message="test failure",
+                stderr_tail=None, token_spend=0, cost_usd=None, finished_at=first + timedelta(seconds=1),
+            )
+            async with session_scope(engine) as session:
+                await record_terminal_invocation(session, terminal)
+            async with session_scope(engine) as session:
+                ledger = await occurrences(session, row.id)
+                assert [o.disposition for o in ledger] == ["fail", "overlap"]
+                await recover_finite(session, second + timedelta(minutes=1))
+            async with session_scope(engine) as session:
+                assert await session.get(Candybar, row.id) is None
+                history = await list_invocations(session, row.id, 20)
+                assert len(history) == 1 and history[0].id == run.invocation_id
+                assert (await session.get(CandybarRecord, row.id)).deleted_at is not None
+                assert not await settle_occurrence(session, row.id, first, "success",
+                                                   invocation_id=run.invocation_id)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_concurrent_delete_and_steward_active_guard(finite_db):
+    async def scenario():
+        engine = create_registry_engine(finite_db)
+        try:
+            async with session_scope(engine) as session:
+                row = await register(session, [future_minute()])
+                task = await insert_steward_task(
+                    session, task_id=uuid4(), candybar_id=row.id, action="enrich", model="test",
+                )
+            with pytest.raises(ActiveWorkError):
+                async with session_scope(engine) as session:
+                    await delete_definition(session, row.id)
+            async with session_scope(engine) as session:
+                from candybar.registry.models import StewardTask
+
+                stored = await session.get(StewardTask, task.id)
+                stored.status = "succeeded"
+
+            async def delete():
+                async with session_scope(engine) as session:
+                    return await delete_definition(session, row.id)
+
+            assert await asyncio.gather(delete(), delete()) == [True, True]
+            async with session_scope(engine) as session:
+                from candybar.registry.models import StewardTask
+
+                assert (await session.get(StewardTask, task.id)).status == "succeeded"
+                assert len(list(await session.scalars(select(CandybarDeletionOutbox)))) == 1
+        finally:
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_queued_manual_is_active_and_never_consumes_finite_date(finite_db):
+    from candybar.events.builders import build_candybar_invoke
+
+    async def scenario():
+        engine = create_registry_engine(finite_db)
+        try:
+            async with session_scope(engine) as session:
+                row = await register(session, [future_minute()])
+                command = build_candybar_invoke(
+                    candybar_id=row.id, name=row.name, trigger="manual",
+                )
+                assert await reserve_invoke(session, command)
+            with pytest.raises(ActiveWorkError):
+                async with session_scope(engine) as session:
+                    await delete_definition(session, row.id)
+            async with session_scope(engine) as session:
+                await release_invoke(session, row.id, command.idempotency_key)
+                assert all(o.claimed_at is None and o.settled_at is None
+                           for o in await occurrences(session, row.id))
+                assert await delete_definition(session, row.id)
+            async with session_scope(engine) as session:
+                assert not await reserve_invoke(session, command)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_api_union_edits_delete_repeat_unknown_and_uuid_history(finite_db):
+    from fastapi.testclient import TestClient
+
+    from candybar.api.app import create_app
+
+    class Sink:
+        def __init__(self):
+            self.events = []
+
+        async def publish(self, event):
+            self.events.append(event)
+
+    engine = create_registry_engine(finite_db)
+    sink = Sink()
+    app = create_app(session_factory=lambda: session_scope(engine), sink=sink)
+    try:
+        with TestClient(app) as client:
+            created = client.post("/candybars", json={
+                "name": "api-finite", "dates": ["2099-01-01T12:00"], "entrypoint": "/bin/true",
+            })
+            assert created.status_code == 201, created.text
+            identity = created.json()["id"]
+            assert "schedule" not in created.json()
+            assert client.get("/schedule/next").json()["dates"] == ["2099-01-01T12:00"]
+            bad = client.patch(f"/candybars/{identity}", json={"dates": ["2000-01-01T12:00"]})
+            assert bad.status_code == 422
+            assert client.get(f"/candybars/{identity}").json()["dates"] == ["2099-01-01T12:00"]
+            for patch, wanted, absent in (
+                ({"schedule": "0 * * * *"}, "schedule", "dates"),
+                ({"dates": ["2099-01-02T12:00"]}, "dates", "schedule"),
+            ):
+                result = client.patch(f"/candybars/{identity}", json=patch)
+                assert result.status_code == 200, result.text
+                assert wanted in result.json() and absent not in result.json()
+            assert client.delete(f"/candybars/{identity}").status_code == 204
+            assert client.delete(f"/candybars/{identity}").status_code == 204
+            assert client.get(f"/candybars/{identity}/invocations").json()["invocations"] == []
+            assert client.get(f"/candybars/{identity}/steward/tasks").json()["tasks"] == []
+            assert client.get(f"/candybars/{identity}").status_code == 404
+            assert client.delete(f"/candybars/{uuid4()}").status_code == 404
+        assert [e.type for e in sink.events].count("bloodbank.cron.candybar.deleted") == 1
+    finally:
+        asyncio.run(engine.dispose())
+
+
+@pytest.mark.skipif(os.environ.get("CANDYBAR_TEST_NATS") != "1", reason="disposable NATS required")
+def test_committed_outbox_publishes_to_real_jetstream(finite_db):
+    import nats
+    from nats.js.errors import NotFoundError
+
+    from candybar.bus import NatsEventSink
+    from candybar.events.parse import parse_envelope
+
+    async def scenario():
+        engine = create_registry_engine(finite_db)
+        nc = await nats.connect(os.environ["NATS_URL"])
+        js = nc.jetstream()
+        subject = "bloodbank.evt.cron.candybar.deleted"
+        stream = "BLOODBANK_EVENTS"
+        created_stream = False
+        try:
+            try:
+                await js.stream_info(stream)
+            except NotFoundError:
+                await js.add_stream(name=stream, subjects=["bloodbank.evt.>"])
+                created_stream = True
+            async with session_scope(engine) as session:
+                row = await register(session, [future_minute()])
+                assert await delete_definition(session, row.id)
+            assert await publish_deletions(engine, NatsEventSink(nc).publish) == 1
+            stored = await js.get_last_msg(stream, subject)
+            event = parse_envelope(__import__("json").loads(stored.data))
+            assert event.data.candybar_id == row.id
+            assert stored.headers["Nats-Msg-Id"] == str(event.id)
+            assert await publish_deletions(engine, NatsEventSink(nc).publish) == 0
+        finally:
+            if created_stream:
+                await js.delete_stream(stream)
+            await nc.close()
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("count", [1, 3])
+def test_simulated_finite_ticks_execute_real_effect_once_then_delete(
+    finite_db, tmp_path, monkeypatch, count,
+):
+    import shlex
+    from unittest.mock import AsyncMock
+
+    from candybar.dispatcher.worker import Dispatcher
+    from candybar.events.builders import build_tick_fired
+    from candybar.executor.targets import run_target
+    from candybar.executor.worker import Executor
+    from candybar.registry.store import (
+        get_run_target,
+        invocation_by_key,
+        list_schedules,
+    )
+
+    effect = tmp_path / "effect.txt"
+    script = tmp_path / "effect.sh"
+    script.write_text(f'#!/bin/sh\nprintf "%s\\n" "$CANDYBAR_TICK_ID" >> {shlex.quote(str(effect))}\n')
+    script.chmod(0o700)
+    monkeypatch.setenv("CANDYBAR_WORK_ROOT", str(tmp_path / "work"))
+    monkeypatch.setenv("CANDYBAR_CGROUP_ROOT", "")
+
+    async def scenario():
+        engine = create_registry_engine(finite_db)
+        commands = []
+        facts = []
+        fires = [future_minute() + timedelta(minutes=n) for n in range(count)]
+        try:
+            async with session_scope(engine) as session:
+                row = await insert_candybar(session, CandybarManifest(
+                    name="effect", dates=[f.replace(tzinfo=None).isoformat(timespec="minutes") for f in fires],
+                    entrypoint=str(script),
+                ))
+
+            async def schedules():
+                async with session_scope(engine) as session:
+                    return await list_schedules(session)
+
+            async def publish_command(command):
+                commands.append(command)
+
+            async def by_key(key):
+                async with session_scope(engine) as session:
+                    return await invocation_by_key(session, key)
+
+            async def entrypoint(identity):
+                async with session_scope(engine) as session:
+                    return await get_run_target(session, identity)
+
+            async def claim_run(run):
+                async with session_scope(engine) as session:
+                    await claim_invocation(session, run)
+                return True
+
+            async def record(run):
+                async with session_scope(engine) as session:
+                    await record_terminal_invocation(session, run)
+                return True
+
+            async def publish_fact(fact):
+                facts.append(fact)
+
+            async def run(**kwargs):
+                # This assertion executes immediately before the actual child.
+                async with session_scope(engine) as session:
+                    from candybar.registry.models import Invocation
+
+                    claimed = await session.get(Invocation, kwargs["invocation_id"])
+                    assert claimed is not None and claimed.result is None
+                return await run_target(**kwargs)
+
+            dispatcher = Dispatcher(schedules, publish_command)
+            executor = Executor(by_key=by_key, entrypoint=entrypoint, claim=claim_run,
+                                record=record, publish=publish_fact, run=run)
+            for fire in fires:
+                assert await dispatcher.dispatch(build_tick_fired(fire)) == 1
+                command = commands[-1]
+                for _ in range(2):  # broker redelivery must not repeat the effect
+                    message = AsyncMock(data=command.model_dump_json().encode())
+                    await executor.handle_message(message)
+                    message.ack.assert_awaited_once()
+            assert effect.read_text().splitlines() == [
+                f"tick:{int(fire.timestamp()) // 60}" for fire in fires
+            ]
+            async with session_scope(engine) as session:
+                history = await list_invocations(session, row.id, 20)
+                assert len(history) == count and all(run.result == "success" for run in history)
+                assert all(o.settled_at is not None for o in await occurrences(session, row.id))
+                await recover_finite(session, fires[-1] + timedelta(minutes=1))
+            async with session_scope(engine) as session:
+                assert await session.get(Candybar, row.id) is None
+                assert len(await list_invocations(session, row.id, 20)) == count
+        finally:
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_edit_retains_claimed_dates_and_variant_switch_retains_evidence(finite_db):
+    async def scenario():
+        engine = create_registry_engine(finite_db)
+        first = future_minute()
+        second, third = first + timedelta(minutes=1), first + timedelta(minutes=2)
+        try:
+            async with session_scope(engine) as session:
+                row = await register(session, [first, second])
+                await claim_invocation(session, claim(row, first))
+            async with session_scope(engine) as session:
+                active = await lock_definition(session, row.id)
+                await update_candybar(session, active, {
+                    "dates": [third.replace(tzinfo=None).isoformat(timespec="minutes")],
+                })
+                assert active.dates == [
+                    f.replace(tzinfo=None).isoformat(timespec="minutes") for f in (first, third)
+                ]
+            async with session_scope(engine) as session:
+                active = await lock_definition(session, row.id)
+                await update_candybar(session, active, {"schedule": "0 * * * *"})
+            async with session_scope(engine) as session:
+                active = await lock_definition(session, row.id)
+                assert active.dates is None and active.schedule == "0 * * * *"
+                ledger = await occurrences(session, row.id)
+                assert len(ledger) == 3
+                assert ledger[0].claimed_at is not None and ledger[0].invocation_id is not None
+                assert not any(o.listed for o in ledger)
+            with pytest.raises(ValueError, match="timezone"):
+                async with session_scope(engine) as session:
+                    active = await lock_definition(session, row.id)
+                    await update_candybar(session, active, {"timezone": "America/New_York"})
+        finally:
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_deleted_command_is_suppressed_without_unknown_failure_or_spawn(finite_db):
+    from unittest.mock import AsyncMock
+
+    from candybar.events.builders import build_candybar_invoke
+    from candybar.executor.worker import Executor
+    from candybar.registry.store import get_run_target, invocation_by_key
+
+    async def scenario():
+        engine = create_registry_engine(finite_db)
+        try:
+            async with session_scope(engine) as session:
+                row = await register(session, [future_minute()])
+                command = build_candybar_invoke(candybar_id=row.id, name=row.name, trigger="manual")
+                assert await delete_definition(session, row.id)
+
+            async def by_key(key):
+                async with session_scope(engine) as session:
+                    return await invocation_by_key(session, key)
+
+            async def entrypoint(identity):
+                async with session_scope(engine) as session:
+                    return await get_run_target(session, identity)
+
+            async def deleted(identity):
+                async with session_scope(engine) as session:
+                    return await known_deleted(session, identity)
+
+            publish, run = AsyncMock(), AsyncMock()
+            executor = Executor(by_key=by_key, entrypoint=entrypoint, deleted=deleted,
+                                record=AsyncMock(), publish=publish, run=run)
+            message = AsyncMock(data=command.model_dump_json().encode())
+            await executor.handle_message(message)
+            message.ack.assert_awaited_once()
+            publish.assert_not_awaited()
+            run.assert_not_awaited()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+def test_resume_and_operator_skips_settle_durably_before_next_tick(finite_db):
+    from fastapi.testclient import TestClient
+
+    from candybar.api.app import create_app
+
+    async def ignore(_event):
+        pass
+
+    class Sink:
+        publish = staticmethod(ignore)
+
+    engine = create_registry_engine(finite_db)
+    first = future_minute()
+
+    async def setup():
+        async with session_scope(engine) as session:
+            paused = await register(session, [first], enabled=False, name="paused")
+            skipped = await register(session, [first, first + timedelta(minutes=1)], name="skipped")
+        return paused.id, skipped.id
+
+    paused, skipped = asyncio.run(setup())
+    app = create_app(session_factory=lambda: session_scope(engine), sink=Sink(),
+                     now=lambda: first + timedelta(minutes=3))
+    try:
+        with TestClient(app) as client:
+            assert client.post(f"/candybars/{paused}/enabled", json={"enabled": True}).status_code == 200
+            assert client.post(f"/candybars/{skipped}/skip", json={"fireTime": first.isoformat()}).status_code == 200
+            assert client.post(f"/candybars/{skipped}/skip-rest-of-day",
+                               json={"date": first.date().isoformat()}).status_code == 200
+
+        async def check():
+            async with session_scope(engine) as session:
+                assert [o.disposition for o in await occurrences(session, paused)] == ["missed"]
+                assert [o.disposition for o in await occurrences(session, skipped)] == ["occurrence", "rest_of_day"]
+                assert await session.get(Candybar, paused) is not None
+                assert await session.get(Candybar, skipped) is not None
+                await recover_finite(session, first + timedelta(minutes=4))
+            async with session_scope(engine) as session:
+                assert await known_deleted(session, paused)
+                assert await known_deleted(session, skipped)
+
+        asyncio.run(check())
+    finally:
+        asyncio.run(engine.dispose())

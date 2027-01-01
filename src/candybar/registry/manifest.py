@@ -8,13 +8,22 @@ from __future__ import annotations
 
 import re
 import tomllib
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import croniter
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    ValidationInfo,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from ..runners import RunnerError, canonical_runner, runner_label
+from ..schedules import ScheduleStrategy, require_future
 from ..text import has_unsafe_text
 from ..timezones import DEFAULT_TIMEZONE, TimezoneError, resolve_timezone
 
@@ -40,7 +49,8 @@ class CandybarManifest(BaseModel):
     name: str
     description: str = ""
     tags: list[str] = []
-    schedule: str
+    schedule: str | None = None
+    dates: list[str] | None = None
     # IANA zone the cron is read in as local wall time (AD-16); UTC by default.
     timezone: str = DEFAULT_TIMEZONE
     # Exactly one of `entrypoint` (the bare-executable exec default) and
@@ -53,6 +63,34 @@ class CandybarManifest(BaseModel):
     # dispatched until enabled (`POST /candybars/{id}/enabled`).
     enabled: bool = True
 
+    @model_serializer(mode="wrap")
+    def _wire_union(self, handler):
+        result = handler(self)
+        result.pop("schedule" if self.dates is not None else "dates", None)
+        return result
+
+    @model_validator(mode="before")
+    @classmethod
+    def _schedule_union(cls, value):
+        if isinstance(value, dict):
+            supplied = [key for key in ("schedule", "dates") if key in value]
+            if len(supplied) != 1 or value[supplied[0]] is None:
+                raise ValueError("define exactly one non-null schedule or dates")
+        return value
+
+    @model_validator(mode="after")
+    def _valid_dates(self, info: ValidationInfo):
+        ScheduleStrategy.of(self)
+        if self.dates is not None and not SLUG_RE.fullmatch(self.name):
+            raise ValueError("finite candybar name must be a lowercase slug")
+        if not (info.context or {}).get("retained_definition"):
+            self.require_future(datetime.now(UTC))
+        return self
+
+    def require_future(self, now):
+        if self.dates is not None:
+            require_future(ScheduleStrategy.of(self).instants, now)
+
     @model_validator(mode="after")
     def _entrypoint_xor_runner(self) -> CandybarManifest:
         if (self.entrypoint is None) == (self.runner is None):
@@ -64,7 +102,7 @@ class CandybarManifest(BaseModel):
         # Postgres text rejects NUL and UTF-8 cannot encode a lone surrogate:
         # refuse here (422) instead of a 500 out of the insert or the event.
         for field in ("description", "schedule", "timezone"):
-            if has_unsafe_text(getattr(self, field)):
+            if getattr(self, field) is not None and has_unsafe_text(getattr(self, field)):
                 raise ValueError(f"{field} must not contain NUL or lone surrogate characters")
         if self.entrypoint is not None and has_unsafe_text(self.entrypoint):
             raise ValueError("entrypoint must not contain NUL or lone surrogate characters")
@@ -126,7 +164,9 @@ class CandybarManifest(BaseModel):
 
     @field_validator("schedule")
     @classmethod
-    def _schedule_is_standard_cron(cls, value: str) -> str:
+    def _schedule_is_standard_cron(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         fields = value.split()
         if len(fields) != 5:
             raise ValueError(

@@ -81,8 +81,10 @@ from ..events.envelope import (
     InvocationMetrics,
     SelfReportedMetrics,
 )
+from ..registry.finite import FiniteClaimRefused
 from ..registry.models import Invocation
 from ..registry.store import InvocationClaim, TerminalInvocation
+from ..schedules import ScheduleStrategy
 from ..text import scrub_optional, scrub_text
 from ..timezones import TimezoneError, resolve_timezone
 from .metrics import EXECUTOR_METRICS, ExecutorMetrics
@@ -270,6 +272,8 @@ class Executor:
         origin: Callable[[UUID], Awaitable[str | None]] | None = None,
         fence_spawn: Callable[[str], Awaitable[bool]] | None = None,
         origin_timeout: float = 2.5,
+        deleted: Callable[[UUID], Awaitable[bool]] | None = None,
+        settle_skip: Callable[[UUID, datetime | None, str, str], Awaitable[None]] | None = None,
         admission: Callable[[str], AbstractAsyncContextManager[bool]] | None = None,
     ) -> None:
         """`entrypoint` resolves what to run: the bare entrypoint path (a `str`,
@@ -286,6 +290,8 @@ class Executor:
         stale scheduled command runs as-is (pre-7.11 behaviour).
         `command_max_age` is the staleness bound (AD-9); `now` the clock it
         is judged against."""
+        self._deleted = deleted
+        self._settle_skip = settle_skip
         self._admission = admission
         self._origin = origin
         self._origin_timeout = origin_timeout
@@ -445,6 +451,9 @@ class Executor:
             await msg.nak(delay=1)  # type: ignore[attr-defined]
             return
         if entrypoint is None:
+            if self._deleted is not None and await self._deleted(envelope.data.candybar_id):
+                await msg.ack()
+                return
             if claimed_row is not None:
                 if claimed_row.launch_state == "pending" and self._fence_spawn is not None:
                     try:
@@ -479,7 +488,7 @@ class Executor:
         # that will be coalesced must not briefly block the current fire while
         # it waits on the schedule/skip reads.
         trigger = claimed_trigger if claimed_trigger is not None else envelope.data.trigger
-        if trigger == "scheduled" and not claimed:
+        if trigger != "manual" and not claimed:
             try:
                 decision = await self._backlog_decision(envelope)
             except Exception:
@@ -587,6 +596,9 @@ class Executor:
                         origin_project=captured_project,
                     )
                 )
+            except FiniteClaimRefused:
+                await self._skip(envelope, key, msg, "finite_unavailable")
+                return
             except Exception:
                 log.exception("claim failed for %s; requesting redelivery", key)
                 await msg.nak(delay=1)  # type: ignore[attr-defined]
@@ -844,6 +856,10 @@ class Executor:
             # `_execute` already reported it; nothing sane to coalesce toward.
             return None
         schedule, tz_name = context
+        if isinstance(schedule, ScheduleStrategy) and schedule.finite:
+            return "missed"
+        if envelope.data.trigger == "misfire":
+            return None
         try:
             tz = resolve_timezone(tz_name)
         except TimezoneError:
@@ -883,6 +899,9 @@ class Executor:
             event_id=uuid5(EXEC_NAMESPACE, f"skipped:{reason}:{key}"),
         )
         try:
+            fire = _tick_fire(cmd.data.tick_id)
+            if self._settle_skip is not None:
+                await self._settle_skip(cmd.data.candybar_id, fire if cmd.data.trigger != "manual" else None, reason, key)
             await self._publish(event)
         except Exception:
             log.exception("failed to publish skipped (%s) for %s; requesting redelivery", reason, key)

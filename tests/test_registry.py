@@ -275,7 +275,7 @@ def test_update_candybar_refuses_registry_owned_fields_before_touching_the_db() 
     from candybar.registry import UPDATABLE_FIELDS, update_candybar
 
     assert set(UPDATABLE_FIELDS) == {
-        "name", "description", "tags", "schedule", "timezone", "entrypoint", "runner", "noise",
+        "name", "description", "tags", "schedule", "dates", "timezone", "entrypoint", "runner", "noise",
         "enabled", "archived",
     }
     row = SimpleNamespace(name="x", total_invoked=0)

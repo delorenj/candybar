@@ -143,13 +143,15 @@ def test_invocation_and_skip_models_round_trip(migrated_db: str) -> None:
 
     from sqlalchemy import select
 
-    from candybar.registry.models import Candybar, Invocation, Skip
+    from candybar.registry.models import Candybar, CandybarRecord, Invocation, Skip
 
     async def scenario() -> None:
         engine = create_registry_engine(migrated_db)
         try:
             cb_id = uuid7()
             async with session_scope(engine) as session:
+                session.add(CandybarRecord(id=cb_id, name="orm-roundtrip", created_at=datetime.now(UTC)))
+                await session.flush()
                 session.add(
                     Candybar(
                         id=cb_id,
@@ -227,6 +229,11 @@ def test_invocations_and_skips_shape(migrated_db: str) -> None:
             "started_at",
             "finished_at",
         } <= inv_cols
+        # The retained identity is now the parent of active definitions/history.
+        conn.execute(text(
+            "INSERT INTO candybar_records (id, name, created_at) VALUES "
+            "('00000000-0000-7000-8000-000000000001', 'shape', now())"
+        ))
         # trigger check constraint rejects garbage
         conn.execute(
             text(

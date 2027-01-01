@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from nats.errors import (
@@ -17,6 +17,13 @@ from nats.js.api import AckPolicy, ConsumerConfig, DeliverPolicy
 from nats.js.errors import NotFoundError
 
 from ..bus import NatsEventSink, connect_nats, nats_url
+from ..events.vocabulary import TYPE_CANDYBAR_INVOKE, TYPE_CANDYBAR_SKIPPED
+from ..registry.finite import (
+    publish_deletions,
+    publish_invoke,
+    recover_finite,
+    settle_occurrence,
+)
 from ..registry.store import (
     advance_dispatch_cursor,
     create_registry_engine,
@@ -79,7 +86,20 @@ async def run_dispatcher(stop: asyncio.Event) -> None:
 
         async def schedules():
             async with session_scope(engine) as session:
+                await recover_finite(session, datetime.now(UTC))
+            await publish_deletions(engine, sink.publish)
+            async with session_scope(engine) as session:
                 return await list_schedules(session)
+
+        async def publish(event):
+            if event.type == TYPE_CANDYBAR_INVOKE:
+                await publish_invoke(lambda: session_scope(engine), sink.publish, event)
+                return
+            if event.type == TYPE_CANDYBAR_SKIPPED and event.data.tick_id:
+                fire = datetime.fromtimestamp(int(event.data.tick_id.removeprefix("tick:")) * 60, UTC)
+                async with session_scope(engine) as session:
+                    await settle_occurrence(session, event.data.candybar_id, fire, event.data.reason)
+            await sink.publish(event)
 
         async def skips(start: datetime, end: datetime):
             # Operator overrides (Story 2.3): read from the registry per tick,
@@ -89,7 +109,7 @@ async def run_dispatcher(stop: asyncio.Event) -> None:
 
         dispatcher = Dispatcher(
             schedules,
-            sink.publish,
+            publish,
             cursor=RegistryTickCursor(engine, DURABLE),
             skips=skips,
         )

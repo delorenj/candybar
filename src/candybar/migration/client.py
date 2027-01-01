@@ -135,6 +135,9 @@ class CandybarApi:
             )
         return result
 
+    def delete(self, candybar_id: str) -> None:
+        self._call("DELETE", f"/candybars/{self._id(candybar_id)}")
+
     def update(self, candybar_id: str, changes: dict[str, Any]) -> dict[str, Any]:
         return self._object_call(
             "PATCH", f"/candybars/{self._id(candybar_id)}", changes

@@ -11,6 +11,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+from ..schedules import ScheduleStrategy
+
 
 def utc_iso(value: datetime | None) -> str | None:
     """ISO 8601 in UTC (AD-13). timestamptz comes back in the DB session's
@@ -25,7 +27,7 @@ def candybar_row_json(row: Any) -> dict[str, Any]:
         "name": row.name,
         "description": row.description,
         "tags": list(row.tags),
-        "schedule": row.schedule,
+        **ScheduleStrategy.of(row).wire(),
         "timezone": row.timezone,
         "noise": row.noise,
         # Story 7.5 (AD-21): a disabled candybar is still listed, flagged here.
