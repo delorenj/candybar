@@ -22,17 +22,29 @@
     {
       "id": "systemd:user:infra-doctor.timer",
       "owner": "Candybar / infra owners",
-      "reason": "Canonical cron-inventory exclusion (b): probes infrastructure Candybar depends on."
+      "reason": "Canonical cron-inventory exclusion (b): probes infrastructure Candybar depends on. It checks every minute that the infrastructure Candybar runs on (Docker, the network edge, the message bus consumers, the gateway) still answers, and repairs some of it. Inside Candybar it would stop together with the thing it checks.",
+      "approval": {
+        "record": "CAND-55",
+        "owner": "Jarad"
+      }
     },
     {
       "id": "systemd:user:infra-doctor-deadman.timer",
       "owner": "Candybar / infra owners",
-      "reason": "Canonical exclusion (b): independent infra-doctor deadman."
+      "reason": "Canonical exclusion (b): independent infra-doctor deadman. It restarts and reports infra-doctor when that has stopped running. It may not share infra-doctor's own clock.",
+      "approval": {
+        "record": "CAND-55",
+        "owner": "Jarad"
+      }
     },
     {
       "id": "systemd:user:hermes-gateway-watchdog.timer",
       "owner": "Candybar / infra owners",
-      "reason": "Canonical exclusion (b): recovers Hermes gateway execution dependency."
+      "reason": "Canonical exclusion (b): recovers Hermes gateway execution dependency. It restarts the Hermes gateway, the server Candybar's agent jobs run on, when it is down or stuck.",
+      "approval": {
+        "record": "CAND-55",
+        "owner": "Jarad"
+      }
     },
     {
       "id": "systemd:user:asm-sweep.timer",
@@ -162,7 +174,11 @@
     {
       "id": "crontab:user:c6d5f330b0d75efe390e",
       "owner": "infra",
-      "reason": "Canonical exclusion (b): independent Traefik/Candybar upstream recovery."
+      "reason": "Canonical exclusion (b): independent Traefik/Candybar upstream recovery. It restarts services that Traefik can no longer reach, Candybar's own address among them, and Traefik itself.",
+      "approval": {
+        "record": "CAND-55",
+        "owner": "Jarad"
+      }
     },
     {
       "id": "crontab:/etc/crontab:30d41514f2972ba13119",
