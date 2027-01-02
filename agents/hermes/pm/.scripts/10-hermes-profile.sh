@@ -375,7 +375,7 @@ elif [[ ! -f "$PROFILE_MEM_CFG" ]]; then
 fi
 
 # Name the Hindsight API the desk talks to (config.toml [hindsight] api_url, default
-# https://api.hs.delo.sh). The plugin falls back to the vendor cloud when a desk names none, and
+# https://api-hs.delo.sh). The plugin falls back to the vendor cloud when a desk names none, and
 # that endpoint 401s every key minted here; the URL used to ride in the shared ~/.hermes/.env, which
 # lost it on 2026-11-24 and left ~38 desks memoryless. A hire must never depend on that file.
 if [[ -f "$PROFILE_RENDERER" ]]; then

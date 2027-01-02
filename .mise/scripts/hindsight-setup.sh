@@ -16,7 +16,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ENV_FILE="${REPO_ROOT}/.env"
-API_URL="${HINDSIGHT_API_URL:-https://api.hs.delo.sh}"
+API_URL="${HINDSIGHT_API_URL:-https://api-hs.delo.sh}"
 OP_KEY_REF="${HINDSIGHT_OP_KEY_REF:-op://DeLoSecrets/hindsight-PROJECT/credential}"
 
 note() { printf '  %s\n' "$*"; }
